@@ -1,0 +1,20 @@
+[universe]
+min_market_cap_usd = 2800000000
+lookback_years = 5
+currency = "USD"
+allowed_asset_types = ["stock", "adr"]
+allowed_exchanges = ["NYSE", "NASDAQ", "AMEX", "ARCA", "BATS"]
+
+[indicators]
+rsi_period = 14
+atr_period = 14
+macd_fast = 12
+macd_slow = 26
+macd_signal = 9
+mom_periods = [10, 20, 63, 126, 252]
+moving_average_periods = [20, 50, 150, 200]
+relative_volume_period = 20
+
+[storage]
+sqlite_path = "market_data.db"
+

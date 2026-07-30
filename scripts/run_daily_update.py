@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+
+def run(cmd: list[str]) -> None:
+    print("+ " + " ".join(cmd), flush=True)
+    subprocess.run(cmd, check=True)
+
+
+def has_table(db: Path, table: str) -> bool:
+    if not db.exists():
+        return False
+    with sqlite3.connect(db) as conn:
+        row = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+    return bool(row)
+
+
+def summarize(db: Path) -> dict:
+    with sqlite3.connect(db) as conn:
+        return {
+            "assets": conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0],
+            "assets_with_history": conn.execute("SELECT COUNT(*) FROM assets WHERE data_status = 'ok'").fetchone()[0],
+            "daily_bars": conn.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0],
+            "daily_indicators": conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0],
+            "integrity_check": conn.execute("PRAGMA integrity_check").fetchone()[0],
+        }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--full-lookback-years", type=int, default=5)
+    parser.add_argument("--daily-lookback-years", type=int, default=1)
+    args = parser.parse_args()
+
+    db = Path(args.db)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    py = sys.executable
+    cli = ["-m", "market_data_engine.cli"]
+
+    if not has_table(db, "assets"):
+        run([py, *cli, "init-db", "--db", str(db)])
+        run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
+        run(
+            [
+                py,
+                *cli,
+                "backfill-history",
+                "--db",
+                str(db),
+                "--lookback-years",
+                str(args.full_lookback_years),
+                "--workers",
+                str(args.workers),
+                "--progress-every",
+                "50",
+            ]
+        )
+    else:
+        run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
+        run(
+            [
+                py,
+                *cli,
+                "backfill-history",
+                "--db",
+                str(db),
+                "--lookback-years",
+                str(args.daily_lookback_years),
+                "--workers",
+                str(args.workers),
+                "--progress-every",
+                "50",
+                "--include-existing",
+            ]
+        )
+
+    run([py, *cli, "compute-indicators", "--db", str(db)])
+    summary = summarize(db)
+    print(json.dumps(summary, indent=2))
+    if summary["integrity_check"] != "ok":
+        raise SystemExit(f"SQLite integrity failed: {summary['integrity_check']}")
+
+
+if __name__ == "__main__":
+    main()

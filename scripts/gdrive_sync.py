@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+
+from google.oauth2 import service_account
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
+
+
+SCOPES = ["https://www.googleapis.com/auth/drive"]
+
+
+def service(json_path: str):
+    creds = service_account.Credentials.from_service_account_file(json_path, scopes=SCOPES)
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def q_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def find_child(svc, parent_id: str, name: str, mime_type: str | None = None) -> dict | None:
+    clauses = [
+        f"'{parent_id}' in parents",
+        "trashed = false",
+        f"name = '{q_escape(name)}'",
+    ]
+    if mime_type:
+        clauses.append(f"mimeType = '{mime_type}'")
+    result = (
+        svc.files()
+        .list(
+            q=" and ".join(clauses),
+            fields="files(id,name,mimeType,size,modifiedTime)",
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        )
+        .execute()
+    )
+    files = result.get("files", [])
+    return files[0] if files else None
+
+
+def ensure_folder(svc, parent_id: str, name: str) -> str:
+    existing = find_child(svc, parent_id, name, "application/vnd.google-apps.folder")
+    if existing:
+        return existing["id"]
+    created = (
+        svc.files()
+        .create(
+            body={"name": name, "mimeType": "application/vnd.google-apps.folder", "parents": [parent_id]},
+            fields="id",
+            supportsAllDrives=True,
+        )
+        .execute()
+    )
+    return created["id"]
+
+
+def subfolder_id(svc, root_id: str, subfolder: str) -> str:
+    current = root_id
+    for part in [p for p in subfolder.split("/") if p]:
+        current = ensure_folder(svc, current, part)
+    return current
+
+
+def download_file(svc, parent_id: str, name: str, dest: Path, optional: bool) -> bool:
+    item = find_child(svc, parent_id, name)
+    if not item:
+        if optional:
+            print(f"optional file not found: {name}")
+            return False
+        raise FileNotFoundError(name)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    request = svc.files().get_media(fileId=item["id"], supportsAllDrives=True)
+    with dest.open("wb") as fh:
+        downloader = MediaIoBaseDownload(fh, request, chunksize=32 * 1024 * 1024)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+    print(f"downloaded {name} -> {dest}")
+    return True
+
+
+def upload_file(svc, parent_id: str, path: Path, name: str | None = None) -> None:
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    remote_name = name or path.name
+    media = MediaFileUpload(str(path), resumable=True)
+    existing = find_child(svc, parent_id, remote_name)
+    if existing:
+        svc.files().update(fileId=existing["id"], media_body=media, fields="id", supportsAllDrives=True).execute()
+        print(f"updated {remote_name}")
+        return
+    svc.files().create(
+        body={"name": remote_name, "parents": [parent_id]},
+        media_body=media,
+        fields="id",
+        supportsAllDrives=True,
+    ).execute()
+    print(f"uploaded {remote_name}")
+
+
+def upload_glob(svc, parent_id: str, pattern: str) -> None:
+    paths = sorted(Path().glob(pattern))
+    if not paths:
+        raise FileNotFoundError(f"no files matched {pattern}")
+    for path in paths:
+        upload_file(svc, parent_id, path)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--credentials", default=os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "service-account.json"))
+    parser.add_argument("--folder-id", required=True)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    download = sub.add_parser("download")
+    download.add_argument("--remote-subfolder", required=True)
+    download.add_argument("--name", required=True)
+    download.add_argument("--dest", required=True)
+    download.add_argument("--optional", action="store_true")
+
+    upload = sub.add_parser("upload")
+    upload.add_argument("--remote-subfolder", required=True)
+    upload.add_argument("--path", required=True)
+    upload.add_argument("--name")
+
+    upload_many = sub.add_parser("upload-glob")
+    upload_many.add_argument("--remote-subfolder", required=True)
+    upload_many.add_argument("--pattern", required=True)
+
+    args = parser.parse_args()
+    svc = service(args.credentials)
+
+    if args.command == "download":
+        parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
+        download_file(svc, parent, args.name, Path(args.dest), args.optional)
+    elif args.command == "upload":
+        parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
+        upload_file(svc, parent, Path(args.path), args.name)
+    elif args.command == "upload-glob":
+        parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
+        upload_glob(svc, parent, args.pattern)
+
+
+if __name__ == "__main__":
+    main()

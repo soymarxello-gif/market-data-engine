@@ -1,0 +1,7 @@
+Metadata-Version: 2.4
+Name: market-data-engine
+Version: 0.1.0
+Summary: US market data engine for daily OHLCV history and technical indicators.
+Requires-Python: >=3.11
+Requires-Dist: pandas>=2.2
+Requires-Dist: numpy>=2.0

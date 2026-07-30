@@ -1,0 +1,3 @@
+ticker,name,asset_type,exchange,sector,industry,market_cap,country,currency,is_active
+AAPL,Apple Inc,stock,NASDAQ,Technology,Consumer Electronics,3000000000000,US,USD,True
+ASML,ASML Holding NV ADR,adr,NASDAQ,Technology,Semiconductor Equipment,350000000000,NL,USD,True

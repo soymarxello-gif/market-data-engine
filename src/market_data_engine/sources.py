@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+import time
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+import pandas as pd
+
+
+DEFAULT_TIMEOUT_SECONDS = 12
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"
+)
+
+
+class SourceError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class FetchStats:
+    source: str
+    rows: int
+    notes: str = ""
+
+
+def _request_bytes(
+    url: str,
+    *,
+    method: str = "GET",
+    payload: dict | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    retries: int = 1,
+) -> bytes:
+    body: bytes | None = None
+    request_headers = {"User-Agent": DEFAULT_USER_AGENT}
+    if headers:
+        request_headers.update(headers)
+    if payload is not None:
+        body = json.dumps(payload).encode("utf-8")
+        request_headers["Content-Type"] = "application/json"
+
+    last_error: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            req = Request(url, data=body, headers=request_headers, method=method)
+            with urlopen(req, timeout=timeout) as response:
+                return response.read()
+        except (HTTPError, URLError, TimeoutError) as exc:
+            last_error = exc
+            if attempt < retries:
+                time.sleep(0.75 * (attempt + 1))
+    raise SourceError(f"Fetch failed for {url}: {last_error}") from last_error
+
+
+def _today_utc() -> date:
+    return datetime.now(UTC).date()
+
+
+def _date_to_epoch_seconds(value: date) -> int:
+    return int(datetime(value.year, value.month, value.day, tzinfo=UTC).timestamp())
+
+
+def _to_yahoo_symbol(ticker: str) -> str:
+    return ticker.strip().upper().replace(".", "-")
+
+
+def _to_stooq_symbol(ticker: str) -> str:
+    return ticker.strip().lower().replace("-", ".") + ".us"
+
+
+def fetch_tradingview_universe(
+    *,
+    min_market_cap: float = 2_800_000_000,
+    max_rows: int = 8000,
+    page_size: int = 1000,
+) -> pd.DataFrame:
+    """Fetch a US-listed stock/ADR universe from TradingView Screener.
+
+    This uses TradingView's public scanner endpoint without an API key. It is a
+    useful research fallback, not a contractual production data feed.
+    """
+
+    url = "https://scanner.tradingview.com/america/scan"
+    columns = [
+        "name",
+        "description",
+        "type",
+        "subtype",
+        "exchange",
+        "typespecs",
+        "is_primary",
+        "sector",
+        "industry",
+        "market_cap_basic",
+        "currency",
+        "country",
+    ]
+    rows: list[dict] = []
+
+    for offset in range(0, max_rows, page_size):
+        payload = {
+            "columns": columns,
+            "filter": [
+                {
+                    "left": "market_cap_basic",
+                    "operation": "egreater",
+                    "right": float(min_market_cap),
+                },
+            ],
+            "options": {"lang": "en"},
+            "range": [offset, min(offset + page_size, max_rows)],
+            "sort": {"sortBy": "market_cap_basic", "sortOrder": "desc"},
+            "symbols": {"query": {"types": []}, "tickers": []},
+        }
+        raw = _request_bytes(url, method="POST", payload=payload)
+        parsed = json.loads(raw.decode("utf-8"))
+        data = parsed.get("data", [])
+        if not data:
+            break
+
+        for item in data:
+            symbol = str(item.get("s", ""))
+            exchange_prefix, _, tv_ticker = symbol.partition(":")
+            values = item.get("d", [])
+            record = dict(zip(columns, values, strict=False))
+            ticker = str(record.get("name") or tv_ticker).upper().strip()
+            description = str(record.get("description") or ticker).strip()
+            tv_type = str(record.get("type") or "").lower()
+            tv_subtype = str(record.get("subtype") or "").lower()
+            tv_typespecs = record.get("typespecs") or []
+            is_adr = any(
+                token in " ".join([tv_type, tv_subtype, description]).lower()
+                for token in ["adr", "depositary", "receipt", "dr"]
+            )
+            rows.append(
+                {
+                    "ticker": ticker,
+                    "name": description,
+                    "asset_type": "adr" if is_adr else "stock",
+                    "exchange": str(record.get("exchange") or exchange_prefix).upper(),
+                    "sector": record.get("sector"),
+                    "industry": record.get("industry"),
+                    "market_cap": record.get("market_cap_basic"),
+                    "country": record.get("country"),
+                    "currency": record.get("currency") or "USD",
+                    "is_active": True,
+                    "source": "tradingview_screener",
+                    "source_type": tv_type,
+                    "source_subtype": tv_subtype,
+                    "source_typespecs": ",".join(str(v) for v in tv_typespecs),
+                    "source_is_primary": record.get("is_primary"),
+                }
+            )
+
+        if len(data) < page_size:
+            break
+
+    return pd.DataFrame(rows)
+
+
+def fetch_yahoo_daily_bars(
+    ticker: str,
+    *,
+    start: date,
+    end: date | None = None,
+) -> pd.DataFrame:
+    end = end or _today_utc()
+    period1 = _date_to_epoch_seconds(start)
+    period2 = _date_to_epoch_seconds(end + timedelta(days=1))
+    symbol = quote(_to_yahoo_symbol(ticker))
+    query = urlencode(
+        {
+            "period1": period1,
+            "period2": period2,
+            "interval": "1d",
+            "events": "history|div|split",
+            "includeAdjustedClose": "true",
+        }
+    )
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?{query}"
+    raw = _request_bytes(url)
+    parsed = json.loads(raw.decode("utf-8"))
+    result = parsed.get("chart", {}).get("result") or []
+    if not result:
+        error = parsed.get("chart", {}).get("error")
+        raise SourceError(f"Yahoo returned no chart data for {ticker}: {error}")
+
+    payload = result[0]
+    timestamps = payload.get("timestamp") or []
+    indicators = payload.get("indicators", {})
+    quote_data = (indicators.get("quote") or [{}])[0]
+    adj_data = (indicators.get("adjclose") or [{}])[0].get("adjclose") or []
+
+    rows = []
+    for idx, ts in enumerate(timestamps):
+        open_ = _pick(quote_data.get("open"), idx)
+        high = _pick(quote_data.get("high"), idx)
+        low = _pick(quote_data.get("low"), idx)
+        close = _pick(quote_data.get("close"), idx)
+        volume = _pick(quote_data.get("volume"), idx)
+        if any(value is None for value in [open_, high, low, close, volume]):
+            continue
+        rows.append(
+            {
+                "ticker": ticker.upper(),
+                "date": datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d"),
+                "open": open_,
+                "high": high,
+                "low": low,
+                "close": close,
+                "adjusted_close": _pick(adj_data, idx),
+                "volume": volume,
+                "vwap": None,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def fetch_stooq_daily_bars(
+    ticker: str,
+    *,
+    start: date,
+    end: date | None = None,
+) -> pd.DataFrame:
+    end = end or _today_utc()
+    query = urlencode(
+        {
+            "s": _to_stooq_symbol(ticker),
+            "i": "d",
+            "d1": start.strftime("%Y%m%d"),
+            "d2": end.strftime("%Y%m%d"),
+        }
+    )
+    url = f"https://stooq.com/q/d/l/?{query}"
+    raw = _request_bytes(url)
+    text = raw.decode("utf-8", errors="replace")
+    if not text.strip() or text.lower().startswith("no data"):
+        return pd.DataFrame()
+
+    rows = []
+    for row in csv.DictReader(io.StringIO(text)):
+        if not row.get("Date"):
+            continue
+        rows.append(
+            {
+                "ticker": ticker.upper(),
+                "date": row["Date"],
+                "open": _float_or_none(row.get("Open")),
+                "high": _float_or_none(row.get("High")),
+                "low": _float_or_none(row.get("Low")),
+                "close": _float_or_none(row.get("Close")),
+                "adjusted_close": _float_or_none(row.get("Close")),
+                "volume": _float_or_none(row.get("Volume")),
+                "vwap": None,
+            }
+        )
+    return pd.DataFrame(rows).dropna(subset=["open", "high", "low", "close", "volume"])
+
+
+def fetch_daily_bars(
+    ticker: str,
+    *,
+    source: str,
+    start: date,
+    end: date | None = None,
+) -> pd.DataFrame:
+    normalized = source.lower().strip()
+    if normalized in {"yahoo", "yahoo_chart"}:
+        return fetch_yahoo_daily_bars(ticker, start=start, end=end)
+    if normalized == "stooq":
+        return fetch_stooq_daily_bars(ticker, start=start, end=end)
+    raise ValueError(f"Unsupported historical bar source: {source}")
+
+
+def _pick(values: list | None, idx: int):
+    if values is None or idx >= len(values):
+        return None
+    return values[idx]
+
+
+def _float_or_none(value):
+    try:
+        if value in {None, "", "N/D"}:
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None

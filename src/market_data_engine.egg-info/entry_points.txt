@@ -1,0 +1,2 @@
+[console_scripts]
+market-data-engine = market_data_engine.cli:main
