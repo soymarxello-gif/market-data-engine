@@ -98,6 +98,48 @@ Filtros utiles:
 - `--rsi-min 25 --rsi-max 65`
 - `--allow-negative-macd-hist`
 
+## Uso en Windows con Google Drive
+
+Desde PowerShell, ejecuta Git y los scripts en la carpeta del repo, no en la carpeta de la DB:
+
+```powershell
+cd "G:\Mi unidad\MarketData\market-data-engine"
+git pull origin main
+```
+
+Define la ruta de la base en la misma sesion de PowerShell:
+
+```powershell
+$db = "G:\Mi unidad\MarketData\us_market_5y\master\us_market_5y.db"
+Test-Path $db
+```
+
+`Test-Path` debe devolver `True`. Si devuelve `False`, revisa la ruta o espera a que Google Drive sincronice la base.
+
+Consulta resumen, rotacion y candidatos:
+
+```powershell
+python scripts\query_market_db.py --db $db --mode summary
+python scripts\query_market_db.py --db $db --mode sectors --limit 20
+python scripts\query_market_db.py --db $db --mode candidates --limit 50
+```
+
+Exporta candidatos a CSV:
+
+```powershell
+New-Item -ItemType Directory -Force .\tmp
+python scripts\query_market_db.py --db $db --mode candidates --limit 100 --csv-out .\tmp\candidates.csv
+python scripts\query_market_db.py --db $db --mode candidates --limit 100 --allow-negative-macd-hist --csv-out .\tmp\candidates_flexible.csv
+```
+
+Abre el CSV desde PowerShell:
+
+```powershell
+Invoke-Item .\tmp\candidates.csv
+```
+
+Si PowerShell muestra `argument --db: expected one argument`, la variable `$db` no esta definida en esa sesion. Vuelve a ejecutar la asignacion de `$db` o usa la ruta completa despues de `--db`.
+
 Para usar CSV reales:
 
 ```bash
