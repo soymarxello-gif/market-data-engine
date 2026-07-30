@@ -62,7 +62,7 @@ jobs:
         run: |
           python scripts/export_sector_dbs.py --db data/us_market_5y.db --out sector_exports
 
-      - name: Prepare backup
+      - name: Prepare local backup
         run: |
           mkdir -p backups
           stamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -83,4 +83,3 @@ jobs:
           python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder sectors --pattern "sector_exports/*.db.zip"
           python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder manifests --pattern "sector_exports/sector_manifest.*"
           python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder backups --pattern "backups/*.zip"
