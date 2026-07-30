@@ -64,6 +64,40 @@ python scripts/validate_market_db.py --db ./data/sectors/us_market_5y_sector_Tec
 
 La salida termina con `"status": "ok"` cuando no hay errores bloqueantes.
 
+## Consultar rotacion y candidatos
+
+Una vez validada la base local, puedes consultar el resumen operativo:
+
+```bash
+python scripts/query_market_db.py --db ./data/us_market_5y.db --mode summary
+```
+
+Ranking de rotacion sectorial:
+
+```bash
+python scripts/query_market_db.py --db ./data/us_market_5y.db --mode sectors --limit 20
+```
+
+Primer filtro de candidatos swing long:
+
+```bash
+python scripts/query_market_db.py --db ./data/us_market_5y.db --mode candidates --limit 50
+```
+
+Exportar candidatos a CSV:
+
+```bash
+python scripts/query_market_db.py --db ./data/us_market_5y.db --mode candidates --limit 100 --csv-out ./data/candidates.csv
+```
+
+Filtros utiles:
+
+- `--sectors Technology,Healthcare`
+- `--tickers AAPL,MSFT,NVDA`
+- `--min-dollar-volume 50000000`
+- `--rsi-min 25 --rsi-max 65`
+- `--allow-negative-macd-hist`
+
 Para usar CSV reales:
 
 ```bash
