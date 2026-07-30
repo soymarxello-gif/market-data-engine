@@ -37,7 +37,12 @@ def main() -> None:
     parser.add_argument("--db", required=True)
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--full-lookback-years", type=int, default=5)
-    parser.add_argument("--daily-lookback-years", type=int, default=1)
+    parser.add_argument(
+        "--daily-lookback-days",
+        type=int,
+        default=30,
+        help="Rolling refresh window for existing databases. Keeps overlap for vendor corrections.",
+    )
     args = parser.parse_args()
 
     db = Path(args.db)
@@ -72,8 +77,8 @@ def main() -> None:
                 "backfill-history",
                 "--db",
                 str(db),
-                "--lookback-years",
-                str(args.daily_lookback_years),
+                "--lookback-days",
+                str(args.daily_lookback_days),
                 "--workers",
                 str(args.workers),
                 "--progress-every",

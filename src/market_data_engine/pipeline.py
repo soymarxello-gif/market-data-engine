@@ -181,6 +181,7 @@ def backfill_history(
     source: str = "yahoo",
     fallback_source: str | None = "stooq",
     lookback_years: int = 5,
+    lookback_days: int | None = None,
     end_date: str | None = None,
     ticker_limit: int | None = None,
     tickers: list[str] | None = None,
@@ -190,7 +191,8 @@ def backfill_history(
 ) -> dict[str, int]:
     init_db(db_path)
     end = date.fromisoformat(end_date) if end_date else datetime.now(UTC).date()
-    start = end - timedelta(days=round(lookback_years * 365.25) + 30)
+    window_days = lookback_days if lookback_days is not None else round(lookback_years * 365.25) + 30
+    start = end - timedelta(days=window_days)
     selected = _select_active_tickers(
         db_path,
         tickers=tickers,
@@ -284,12 +286,25 @@ def compute_and_store_indicators(db_path: str | Path, source: str | None = None)
         where += " AND b.source = ?"
         params = (source,)
     query = f"""
-        SELECT b.ticker, b.date, b.open, b.high, b.low, b.close,
-               b.adjusted_close, b.volume, b.vwap
-        FROM daily_bars b
-        JOIN assets a ON a.ticker = b.ticker
-        {where}
-        ORDER BY b.ticker, b.date
+        WITH ranked_bars AS (
+            SELECT
+                b.ticker, b.date, b.open, b.high, b.low, b.close,
+                b.adjusted_close, b.volume, b.vwap,
+                ROW_NUMBER() OVER (
+                    PARTITION BY b.ticker, b.date
+                    ORDER BY
+                        CASE WHEN b.source = a.historical_source THEN 0 ELSE 1 END,
+                        b.updated_at DESC,
+                        b.source
+                ) AS source_rank
+            FROM daily_bars b
+            JOIN assets a ON a.ticker = b.ticker
+            {where}
+        )
+        SELECT ticker, date, open, high, low, close, adjusted_close, volume, vwap
+        FROM ranked_bars
+        WHERE source_rank = 1
+        ORDER BY ticker, date
     """
     with connect(db_path) as conn:
         bars = pd.read_sql_query(query, conn, params=params)

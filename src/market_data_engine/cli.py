@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     backfill.add_argument("--source", default="yahoo")
     backfill.add_argument("--fallback-source", default="stooq")
     backfill.add_argument("--lookback-years", type=int, default=5)
+    backfill.add_argument("--lookback-days", type=int)
     backfill.add_argument("--end-date")
     backfill.add_argument("--ticker-limit", type=int)
     backfill.add_argument("--tickers")
@@ -93,10 +94,11 @@ def main() -> None:
             json.dumps(
                 backfill_history(
                     args.db,
-                    source=args.source,
-                    fallback_source=args.fallback_source,
-                    lookback_years=args.lookback_years,
-                    end_date=args.end_date,
+                        source=args.source,
+                        fallback_source=args.fallback_source,
+                        lookback_years=args.lookback_years,
+                        lookback_days=args.lookback_days,
+                        end_date=args.end_date,
                     ticker_limit=args.ticker_limit,
                     tickers=tickers,
                     workers=args.workers,
