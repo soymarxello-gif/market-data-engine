@@ -51,6 +51,33 @@ jobs:
             --dest data/us_market_5y.db \
             --optional
 
+      - name: Validate downloaded master DB
+        run: |
+          python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          db = Path("data/us_market_5y.db")
+          if not db.exists():
+              print("no master db present; rebuilding from scratch")
+              raise SystemExit(0)
+
+          try:
+              conn = sqlite3.connect(db)
+              row = conn.execute(
+                  "SELECT name FROM sqlite_master WHERE type='table' AND name='assets'"
+              ).fetchone()
+              conn.close()
+          except sqlite3.DatabaseError:
+              row = None
+
+          if row:
+              print("master db valid")
+          else:
+              print("downloaded master db is invalid or incomplete; rebuilding from scratch")
+              db.unlink()
+          PY
+
       - name: Update database
         env:
           PYTHONPATH: src
