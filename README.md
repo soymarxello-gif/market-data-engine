@@ -47,6 +47,23 @@ PYTHONPATH=src python -m market_data_engine.cli summarize --db ./data/us_market_
 El backfill es reanudable: por defecto salta activos con `data_status = 'ok'`.
 Para refrescar tambien los activos ya cargados, agrega `--include-existing`.
 
+## Validar una descarga local
+
+Despues de descargar `us_market_5y.db` desde Drive, valida que la base abra bien,
+que tenga las tablas esperadas, barras, indicadores, sectores e integridad SQLite:
+
+```bash
+python scripts/validate_market_db.py --db ./data/us_market_5y.db
+```
+
+Para validar una base sectorial descomprimida:
+
+```bash
+python scripts/validate_market_db.py --db ./data/sectors/us_market_5y_sector_Technology.db
+```
+
+La salida termina con `"status": "ok"` cuando no hay errores bloqueantes.
+
 Para usar CSV reales:
 
 ```bash
