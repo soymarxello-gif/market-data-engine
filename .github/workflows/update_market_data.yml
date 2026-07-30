@@ -1,0 +1,83 @@
+name: Update market data
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 22 * * 1-5"
+
+concurrency:
+  group: market-data-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m pip install -r requirements-automation.txt
+
+      - name: Configure Google credentials
+        run: |
+          printf '%s' '${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}' > service-account.json
+          python - <<'PY'
+          import json
+          json.load(open("service-account.json", "r", encoding="utf-8"))
+          print("service account json ok")
+          PY
+
+      - name: Download current master DB if present
+        run: |
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" \
+            download \
+            --remote-subfolder master \
+            --name us_market_5y.db \
+            --dest data/us_market_5y.db \
+            --optional
+
+      - name: Update database
+        env:
+          PYTHONPATH: src
+        run: |
+          mkdir -p logs
+          python scripts/run_daily_update.py --db data/us_market_5y.db --workers 6 2>&1 | tee logs/update.log
+
+      - name: Export sector databases
+        run: |
+          python scripts/export_sector_dbs.py --db data/us_market_5y.db --out sector_exports
+
+      - name: Prepare backup
+        run: |
+          mkdir -p backups
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          zip -9 "backups/us_market_5y_${stamp}.db.zip" data/us_market_5y.db
+
+      - name: Upload master DB
+        run: |
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" \
+            upload \
+            --remote-subfolder master \
+            --path data/us_market_5y.db \
+            --name us_market_5y.db
+
+      - name: Upload sector ZIPs and manifests
+        run: |
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" upload-glob --remote-subfolder sectors --pattern "sector_exports/*.db.zip"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" upload-glob --remote-subfolder manifests --pattern "sector_exports/sector_manifest.*"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" upload-glob --remote-subfolder backups --pattern "backups/*.zip"
