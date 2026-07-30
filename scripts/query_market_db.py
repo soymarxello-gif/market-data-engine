@@ -130,7 +130,7 @@ def candidates(
         ticker_column="ticker",
     )
     status_clause = history_status_clause(conn, "data_status")
-    macd_clause = "AND i.macd_hist > 0" if require_positive_macd_hist else ""
+    macd_clause = "AND macd_hist > 0" if require_positive_macd_hist else ""
     params: list[Any] = [
         last_date,
         min_price,
