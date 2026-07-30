@@ -9,6 +9,9 @@ concurrency:
   group: market-data-update
   cancel-in-progress: false
 
+env:
+  GDRIVE_ROOT_FOLDER_ID: 1MpRkfmlGMKPv3kkPWhmbg4AL5CMA8_wC
+
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -41,7 +44,7 @@ jobs:
         run: |
           python scripts/gdrive_sync.py \
             --credentials service-account.json \
-            --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
             download \
             --remote-subfolder master \
             --name us_market_5y.db \
@@ -69,7 +72,7 @@ jobs:
         run: |
           python scripts/gdrive_sync.py \
             --credentials service-account.json \
-            --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
             upload \
             --remote-subfolder master \
             --path data/us_market_5y.db \
@@ -77,7 +80,7 @@ jobs:
 
       - name: Upload sector ZIPs and manifests
         run: |
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" upload-glob --remote-subfolder sectors --pattern "sector_exports/*.db.zip"
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" upload-glob --remote-subfolder manifests --pattern "sector_exports/sector_manifest.*"
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ secrets.GDRIVE_FOLDER_ID }}" upload-glob --remote-subfolder backups --pattern "backups/*.zip"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder sectors --pattern "sector_exports/*.db.zip"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder manifests --pattern "sector_exports/sector_manifest.*"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder backups --pattern "backups/*.zip"
