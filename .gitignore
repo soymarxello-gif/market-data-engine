@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local data and generated exports
+data/
+tmp/
+logs/
+backups/
+sector_exports/
+*.db
+*.db.zip
+
+# Credentials and local environment
+.env
+service-account.json
+*.secret.json
