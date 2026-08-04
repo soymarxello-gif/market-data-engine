@@ -11,7 +11,16 @@ import zipfile
 from pathlib import Path
 
 
-TABLES = ["assets", "daily_bars", "daily_indicators", "fundamentals_snapshot", "quality_events"]
+TABLES = [
+    "assets",
+    "daily_bars",
+    "daily_indicators",
+    "fundamentals_snapshot",
+    "corporate_actions",
+    "universe_runs",
+    "universe_snapshots",
+    "quality_events",
+]
 
 
 def slugify(value: str) -> str:
@@ -52,11 +61,17 @@ def copy_rows(src: sqlite3.Connection, dst: sqlite3.Connection, table: str, tick
     placeholders = ",".join("?" for _ in cols)
     ticker_placeholders = ",".join("?" for _ in tickers)
 
-    if table in {"assets", "fundamentals_snapshot"}:
+    if table in {"assets", "fundamentals_snapshot", "corporate_actions", "universe_snapshots"}:
         where = f"ticker IN ({ticker_placeholders})"
         params = tickers
     elif table in {"daily_bars", "daily_indicators", "quality_events"}:
         where = f"ticker IN ({ticker_placeholders})"
+        params = tickers
+    elif table == "universe_runs":
+        where = (
+            "run_id IN (SELECT DISTINCT run_id FROM universe_snapshots "
+            f"WHERE ticker IN ({ticker_placeholders}))"
+        )
         params = tickers
     else:
         where = "1 = 0"
@@ -113,6 +128,8 @@ def export_sector(src_db: Path, out_dir: Path, sector: str) -> dict:
         "daily_indicators": counts["daily_indicators"],
         "fundamentals_snapshot": counts["fundamentals_snapshot"],
         "quality_events": counts["quality_events"],
+        "corporate_actions": counts["corporate_actions"],
+        "universe_snapshots": counts["universe_snapshots"],
         "first_date": first_date,
         "last_date": last_date,
         "db_size_bytes": db_path.stat().st_size,

@@ -5,6 +5,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 
@@ -16,13 +17,29 @@ def run(cmd: list[str]) -> None:
 def has_table(db: Path, table: str) -> bool:
     if not db.exists():
         return False
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         row = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
     return bool(row)
 
 
+def has_new_split(db: Path) -> bool:
+    if not has_table(db, "corporate_actions"):
+        return False
+    with closing(sqlite3.connect(db)) as conn:
+        row = conn.execute(
+            """
+            SELECT 1
+            FROM corporate_actions
+            WHERE action_type = 'split'
+              AND date(recorded_at) = date('now')
+            LIMIT 1
+            """
+        ).fetchone()
+    return bool(row)
+
+
 def summarize(db: Path) -> dict:
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         return {
             "assets": conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0],
             "assets_with_history": conn.execute("SELECT COUNT(*) FROM assets WHERE data_status = 'ok'").fetchone()[0],
@@ -50,7 +67,8 @@ def main() -> None:
     py = sys.executable
     cli = ["-m", "market_data_engine.cli"]
 
-    if not has_table(db, "assets"):
+    fresh_build = not has_table(db, "assets")
+    if fresh_build:
         run([py, *cli, "init-db", "--db", str(db)])
         run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
         run(
@@ -87,7 +105,10 @@ def main() -> None:
             ]
         )
 
-    run([py, *cli, "compute-indicators", "--db", str(db)])
+    indicator_cmd = [py, *cli, "compute-indicators", "--db", str(db)]
+    if not fresh_build and not has_new_split(db):
+        indicator_cmd.extend(["--incremental-days", str(args.daily_lookback_days + 15)])
+    run(indicator_cmd)
     summary = summarize(db)
     print(json.dumps(summary, indent=2))
     if summary["integrity_check"] != "ok":

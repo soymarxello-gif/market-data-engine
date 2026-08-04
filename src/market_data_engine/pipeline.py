@@ -12,7 +12,7 @@ import pandas as pd
 
 from .db import connect, init_db
 from .indicators import compute_indicators
-from .quality import validate_bars
+from .quality import DataQualityError, validate_bars
 from .sources import SourceError, fetch_daily_bars, fetch_tradingview_universe
 from .universe import filter_universe
 
@@ -48,9 +48,9 @@ def upsert_assets(
             """
             INSERT INTO assets (
                 ticker, name, asset_type, exchange, sector, industry,
-                country, currency, is_active, updated_at
+                country, currency, is_active, universe_source, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             ON CONFLICT(ticker) DO UPDATE SET
                 name=excluded.name,
                 asset_type=excluded.asset_type,
@@ -60,9 +60,10 @@ def upsert_assets(
                 country=excluded.country,
                 currency=excluded.currency,
                 is_active=excluded.is_active,
+                universe_source=excluded.universe_source,
                 updated_at=CURRENT_TIMESTAMP
             """,
-            records,
+            [record + (source,) for record in records],
         )
         if "market_cap" in df.columns:
             as_of_date = datetime.now(UTC).strftime("%Y-%m-%d")
@@ -90,6 +91,42 @@ def load_assets(db_path: str | Path, assets_csv: str | Path) -> int:
 def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv") -> int:
     df = bars.copy()
     issues = validate_bars(df)
+    blocking_issues = [issue for issue in issues if issue.get("severity") == "error"]
+    run_id = _run_id()
+
+    with connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO etl_runs(run_id, job_name, source, rows_read) VALUES (?, ?, ?, ?)",
+            (run_id, "store_daily_bars", source, len(df)),
+        )
+        for issue in issues:
+            conn.execute(
+                """
+                INSERT INTO quality_events(run_id, ticker, date, severity, code, message)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    issue.get("ticker"),
+                    issue.get("date"),
+                    issue["severity"],
+                    issue["code"],
+                    issue["message"],
+                ),
+            )
+        if blocking_issues:
+            conn.execute(
+                """
+                UPDATE etl_runs
+                SET finished_at=CURRENT_TIMESTAMP, status='rejected_quality', rows_written=0, notes=?
+                WHERE run_id=?
+                """,
+                (f"blocking_quality_events={len(blocking_issues)}", run_id),
+            )
+
+    if blocking_issues:
+        raise DataQualityError(blocking_issues)
+
     records = []
     for row in df.itertuples(index=False):
         records.append(
@@ -106,12 +143,7 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
                 source,
             )
         )
-    run_id = _run_id()
     with connect(db_path) as conn:
-        conn.execute(
-            "INSERT INTO etl_runs(run_id, job_name, source, rows_read) VALUES (?, ?, ?, ?)",
-            (run_id, "store_daily_bars", source, len(df)),
-        )
         conn.executemany(
             """
             INSERT INTO daily_bars (
@@ -131,14 +163,46 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
             """,
             records,
         )
-        for issue in issues:
-            conn.execute(
-                """
-                INSERT INTO quality_events(run_id, ticker, date, severity, code, message)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (run_id, issue.get("ticker"), issue.get("date"), issue["severity"], issue["code"], issue["message"]),
-            )
+        latest_by_ticker = (
+            df.assign(date=df["date"].astype(str).str[:10])
+            .groupby("ticker", as_index=False)["date"]
+            .max()
+        )
+        conn.executemany(
+            """
+            UPDATE assets
+            SET data_status='ok', historical_source=?, last_bar_date=?, updated_at=CURRENT_TIMESTAMP
+            WHERE ticker=?
+            """,
+            [
+                (source, str(row.date)[:10], str(row.ticker).upper())
+                for row in latest_by_ticker.itertuples(index=False)
+            ],
+        )
+        actions = bars.attrs.get("corporate_actions", [])
+        conn.executemany(
+            """
+            INSERT INTO corporate_actions (
+                ticker, action_date, action_type, value, numerator, denominator, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(ticker, action_date, action_type, source) DO UPDATE SET
+                value=excluded.value,
+                numerator=excluded.numerator,
+                denominator=excluded.denominator
+            """,
+            [
+                (
+                    action["ticker"],
+                    action["action_date"],
+                    action["action_type"],
+                    action.get("value"),
+                    action.get("numerator"),
+                    action.get("denominator"),
+                    action.get("source", source),
+                )
+                for action in actions
+            ],
+        )
         conn.execute(
             """
             UPDATE etl_runs
@@ -167,12 +231,101 @@ def fetch_and_store_universe(
     if normalized not in {"tradingview", "tradingview_screener"}:
         raise ValueError(f"Unsupported universe source: {source}")
     assets = fetch_tradingview_universe(min_market_cap=min_market_cap, max_rows=max_rows)
-    return upsert_assets(
+    rows_received = int(assets.attrs.get("rows_received", len(assets)))
+    is_complete = bool(assets.attrs.get("is_complete", False))
+    eligible = filter_universe(assets, min_market_cap=min_market_cap)
+    loaded = upsert_assets(
         db_path,
-        assets,
+        eligible,
         source="tradingview_screener",
         min_market_cap=min_market_cap,
     )
+    _store_universe_snapshot(
+        db_path,
+        eligible,
+        source="tradingview_screener",
+        rows_received=rows_received,
+        is_complete=is_complete,
+    )
+    return loaded
+
+
+def _store_universe_snapshot(
+    db_path: str | Path,
+    assets: pd.DataFrame,
+    *,
+    source: str,
+    rows_received: int,
+    is_complete: bool,
+    as_of_date: str | None = None,
+) -> str:
+    run_id = _run_id()
+    snapshot_date = as_of_date or datetime.now(UTC).strftime("%Y-%m-%d")
+    records = [
+        (
+            run_id,
+            str(row.ticker),
+            snapshot_date,
+            None if pd.isna(row.market_cap) else float(row.market_cap),
+            source,
+        )
+        for row in assets.itertuples(index=False)
+    ]
+    with connect(db_path) as conn:
+        previous_complete = conn.execute(
+            """
+            SELECT run_id
+            FROM universe_runs
+            WHERE source=? AND is_complete=1
+            ORDER BY created_at DESC, run_id DESC
+            LIMIT 1
+            """,
+            (source,),
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO universe_runs (
+                run_id, as_of_date, source, rows_received, rows_eligible, is_complete
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (run_id, snapshot_date, source, rows_received, len(records), int(is_complete)),
+        )
+        conn.executemany(
+            """
+            INSERT INTO universe_snapshots (run_id, ticker, as_of_date, market_cap, source)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            records,
+        )
+        if is_complete and previous_complete:
+            snapshot_tickers = [record[1] for record in records]
+            if snapshot_tickers:
+                placeholders = ",".join("?" for _ in snapshot_tickers)
+                conn.execute(
+                    f"""
+                    UPDATE assets
+                    SET is_active=0, updated_at=CURRENT_TIMESTAMP
+                    WHERE universe_source=?
+                      AND ticker NOT IN ({placeholders})
+                      AND ticker NOT IN (
+                          SELECT ticker FROM universe_snapshots WHERE run_id=?
+                      )
+                    """,
+                    (source, *snapshot_tickers, previous_complete["run_id"]),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE assets
+                    SET is_active=0, updated_at=CURRENT_TIMESTAMP
+                    WHERE universe_source=?
+                      AND ticker NOT IN (
+                          SELECT ticker FROM universe_snapshots WHERE run_id=?
+                      )
+                    """,
+                    (source, previous_complete["run_id"]),
+                )
+    return run_id
 
 
 def backfill_history(
@@ -206,6 +359,7 @@ def backfill_history(
         "tickers_failed": 0,
         "rows_written": 0,
         "fallback_used": 0,
+        "corporate_action_full_refreshes": 0,
     }
     with connect(db_path) as conn:
         conn.execute(
@@ -242,6 +396,37 @@ def backfill_history(
                     _mark_asset_data_status(db_path, ticker, "no_bars", None, None)
                     stats["tickers_failed"] += 1
                     continue
+                if lookback_days is not None and _contains_unrecorded_split(db_path, ticker, bars):
+                    full_start = end - timedelta(days=round(lookback_years * 365.25) + 30)
+                    (
+                        effective_source,
+                        bars,
+                        full_fallback_used,
+                        full_error,
+                    ) = _fetch_history_with_fallback(
+                        ticker,
+                        source,
+                        fallback_source,
+                        full_start,
+                        end,
+                    )
+                    if full_fallback_used and not fallback_used:
+                        stats["fallback_used"] += 1
+                    if full_error or bars.empty:
+                        message = full_error or "Full refresh after split returned no bars."
+                        _log_quality_event(
+                            db_path,
+                            run_id,
+                            ticker,
+                            None,
+                            "error",
+                            "corporate_action_refresh_failed",
+                            message,
+                        )
+                        _mark_asset_data_status(db_path, ticker, "fetch_failed", None, None)
+                        stats["tickers_failed"] += 1
+                        continue
+                    stats["corporate_action_full_refreshes"] += 1
                 written = store_daily_bars(db_path, bars, source=effective_source)
                 _mark_asset_data_status(db_path, ticker, "ok", effective_source, str(bars["date"].max())[:10])
                 stats["rows_written"] += written
@@ -278,14 +463,20 @@ def backfill_history(
     return stats
 
 
-def compute_and_store_indicators(db_path: str | Path, source: str | None = None) -> int:
+def compute_and_store_indicators(
+    db_path: str | Path,
+    source: str | None = None,
+    *,
+    incremental_days: int | None = None,
+    history_rows: int = 420,
+) -> int:
     init_db(db_path)
     where = "WHERE a.is_active = 1"
-    params: tuple[str, ...] = ()
+    params: tuple[object, ...] = ()
     if source:
         where += " AND b.source = ?"
         params = (source,)
-    query = f"""
+    ranked_query = f"""
         WITH ranked_bars AS (
             SELECT
                 b.ticker, b.date, b.open, b.high, b.low, b.close,
@@ -300,18 +491,42 @@ def compute_and_store_indicators(db_path: str | Path, source: str | None = None)
             FROM daily_bars b
             JOIN assets a ON a.ticker = b.ticker
             {where}
+        ), selected_bars AS (
+            SELECT ticker, date, open, high, low, close, adjusted_close, volume, vwap
+            FROM ranked_bars
+            WHERE source_rank = 1
         )
-        SELECT ticker, date, open, high, low, close, adjusted_close, volume, vwap
-        FROM ranked_bars
-        WHERE source_rank = 1
-        ORDER BY ticker, date
     """
+    if incremental_days is not None:
+        query = ranked_query + """
+            , bounded_bars AS (
+                SELECT *, ROW_NUMBER() OVER (
+                    PARTITION BY ticker ORDER BY date DESC
+                ) AS history_rank
+                FROM selected_bars
+            )
+            SELECT ticker, date, open, high, low, close, adjusted_close, volume, vwap
+            FROM bounded_bars
+            WHERE history_rank <= ?
+            ORDER BY ticker, date
+        """
+        params = (*params, max(260, int(history_rows)))
+    else:
+        query = ranked_query + """
+            SELECT ticker, date, open, high, low, close, adjusted_close, volume, vwap
+            FROM selected_bars
+            ORDER BY ticker, date
+        """
     with connect(db_path) as conn:
         bars = pd.read_sql_query(query, conn, params=params)
     if bars.empty:
         return 0
 
     indicators = compute_indicators(bars)
+    if incremental_days is not None and not indicators.empty:
+        latest_date = pd.to_datetime(indicators["date"]).max()
+        cutoff = latest_date - pd.Timedelta(days=max(1, int(incremental_days)))
+        indicators = indicators.loc[pd.to_datetime(indicators["date"]) >= cutoff].copy()
     columns = [
         "ticker", "date", "close", "adjusted_close", "dollar_volume",
         "return_1d", "return_5d", "return_21d", "return_63d", "return_126d", "return_252d",
@@ -319,6 +534,7 @@ def compute_and_store_indicators(db_path: str | Path, source: str | None = None)
         "macd_line", "macd_signal", "macd_hist", "obv", "atr_14", "atr_pct_14",
         "mom_10", "mom_20", "mom_63", "mom_126", "mom_252",
         "rel_volume_20", "range_pct", "close_position_in_range",
+        "adjustment_factor", "price_basis",
     ]
     records = [tuple(None if pd.isna(v) else v for v in row) for row in indicators[columns].to_numpy()]
 
@@ -344,6 +560,8 @@ def summarize(db_path: str | Path) -> dict[str, int]:
             "daily_bars": conn.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0],
             "daily_indicators": conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0],
             "quality_events": conn.execute("SELECT COUNT(*) FROM quality_events").fetchone()[0],
+            "corporate_actions": conn.execute("SELECT COUNT(*) FROM corporate_actions").fetchone()[0],
+            "universe_snapshots": conn.execute("SELECT COUNT(*) FROM universe_runs").fetchone()[0],
         }
 
 
@@ -390,6 +608,37 @@ def _fetch_history_with_fallback(
         return fallback_source, fallback_bars, True, None
     except (SourceError, ValueError) as fallback_exc:
         return fallback_source, pd.DataFrame(), True, str(fallback_exc)
+
+
+def _contains_unrecorded_split(
+    db_path: str | Path,
+    ticker: str,
+    bars: pd.DataFrame,
+) -> bool:
+    splits = [
+        action
+        for action in bars.attrs.get("corporate_actions", [])
+        if str(action.get("action_type", "")).lower() == "split"
+    ]
+    if not splits:
+        return False
+    with connect(db_path) as conn:
+        for action in splits:
+            exists = conn.execute(
+                """
+                SELECT 1 FROM corporate_actions
+                WHERE ticker=? AND action_date=? AND action_type='split' AND source=?
+                LIMIT 1
+                """,
+                (
+                    ticker.upper(),
+                    action.get("action_date"),
+                    action.get("source", "yahoo"),
+                ),
+            ).fetchone()
+            if not exists:
+                return True
+    return False
 
 
 def _log_quality_event(

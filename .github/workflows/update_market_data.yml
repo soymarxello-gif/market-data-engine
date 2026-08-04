@@ -28,8 +28,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e .
+          python -m pip install -e ".[dev]"
           python -m pip install -r requirements-automation.txt
+
+      - name: Run unit tests
+        run: python -m pytest -q
 
       - name: Configure Google credentials
         run: |
@@ -85,6 +88,14 @@ jobs:
           mkdir -p logs
           python scripts/run_daily_update.py --db data/us_market_5y.db --workers 6 2>&1 | tee logs/update.log
 
+      - name: Validate updated market database
+        run: |
+          python scripts/validate_market_db.py \
+            --db data/us_market_5y.db \
+            --max-stale-days 7 \
+            --min-history-coverage 0.98 \
+            --min-latest-coverage 0.95
+
       - name: Export sector databases
         run: |
           python scripts/export_sector_dbs.py --db data/us_market_5y.db --out sector_exports
@@ -94,6 +105,15 @@ jobs:
           mkdir -p backups
           stamp="$(date -u +%Y%m%dT%H%M%SZ)"
           zip -9 "backups/us_market_5y_${stamp}.db.zip" data/us_market_5y.db
+
+      - name: Upload versioned backup
+        run: |
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
+            upload-glob \
+            --remote-subfolder backups \
+            --pattern "backups/*.db.zip"
 
       - name: Upload master DB
         run: |
@@ -110,3 +130,7 @@ jobs:
           python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder sectors --pattern "sector_exports/*.db.zip"
           python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder manifests --pattern "sector_exports/sector_manifest.*"
           python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
+
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -f service-account.json
