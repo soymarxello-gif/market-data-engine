@@ -34,7 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     universe = sub.add_parser("fetch-universe")
     universe.add_argument("--db", required=True)
     universe.add_argument("--source", default="tradingview")
-    universe.add_argument("--min-market-cap", type=float, default=2_800_000_000)
+    universe.add_argument("--min-market-cap", type=float, default=2_500_000_000)
     universe.add_argument("--max-rows", type=int, default=8000)
 
     backfill = sub.add_parser("backfill-history")

@@ -138,7 +138,15 @@ def validate(
         counts = {
             "assets": scalar(conn, "SELECT COUNT(*) FROM assets"),
             "assets_active": scalar(conn, "SELECT COUNT(*) FROM assets WHERE is_active = 1"),
-            "assets_with_history": scalar(conn, "SELECT COUNT(*) FROM assets WHERE data_status = 'ok'"),
+            "assets_with_history": scalar(
+                conn,
+                """
+                SELECT COUNT(*)
+                FROM assets a
+                WHERE a.is_active = 1
+                  AND EXISTS (SELECT 1 FROM daily_bars b WHERE b.ticker = a.ticker)
+                """,
+            ),
             "daily_bars": scalar(conn, "SELECT COUNT(*) FROM daily_bars"),
             "daily_indicators": scalar(conn, "SELECT COUNT(*) FROM daily_indicators"),
             "fundamentals_snapshot": scalar(conn, "SELECT COUNT(*) FROM fundamentals_snapshot"),

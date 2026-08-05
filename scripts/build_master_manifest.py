@@ -44,7 +44,14 @@ def build_manifest(db_path: Path, validation_path: Path | None = None) -> dict:
             "latest_indicator_date": latest_indicator,
             "assets": scalar("SELECT COUNT(*) FROM assets"),
             "active_assets": active_assets,
-            "assets_with_history": scalar("SELECT COUNT(*) FROM assets WHERE data_status='ok'"),
+            "assets_with_history": scalar(
+                """
+                SELECT COUNT(*)
+                FROM assets a
+                WHERE a.is_active=1
+                  AND EXISTS (SELECT 1 FROM daily_bars b WHERE b.ticker=a.ticker)
+                """
+            ),
             "latest_indicator_assets": latest_assets,
             "latest_coverage": round(latest_assets / active_assets, 6) if active_assets else 1.0,
             "daily_bars": scalar("SELECT COUNT(*) FROM daily_bars"),

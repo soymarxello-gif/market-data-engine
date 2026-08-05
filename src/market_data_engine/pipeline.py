@@ -682,14 +682,27 @@ def _mark_asset_data_status(
     last_bar_date: str | None,
 ) -> None:
     with connect(db_path) as conn:
-        conn.execute(
-            """
-            UPDATE assets
-            SET data_status=?, historical_source=?, last_bar_date=?, updated_at=CURRENT_TIMESTAMP
-            WHERE ticker=?
-            """,
-            (status, source, last_bar_date, ticker),
-        )
+        if status == "ok":
+            conn.execute(
+                """
+                UPDATE assets
+                SET data_status=?, historical_source=?, last_bar_date=?, updated_at=CURRENT_TIMESTAMP
+                WHERE ticker=?
+                """,
+                (status, source, last_bar_date, ticker),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE assets
+                SET data_status=?,
+                    historical_source=COALESCE(historical_source, ?),
+                    last_bar_date=COALESCE(last_bar_date, ?),
+                    updated_at=CURRENT_TIMESTAMP
+                WHERE ticker=?
+                """,
+                (status, source, last_bar_date, ticker),
+            )
 
 
 def json_dumps_compact(value: dict) -> str:
