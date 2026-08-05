@@ -112,17 +112,9 @@ jobs:
       - name: Prepare local backup
         run: |
           mkdir -p backups
-          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-          zip -9 "backups/us_market_5y_${stamp}.db.zip" data/us_market_5y.db
-
-      - name: Upload versioned backup
-        run: |
-          python scripts/gdrive_sync.py \
-            --credentials service-account.json \
-            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
-            upload-glob \
-            --remote-subfolder backups \
-            --pattern "backups/*.db.zip"
+          # Drive retains file revisions, so a stable name provides versioned
+          # recovery without requiring storage quota for a new service-account file.
+          zip -1 "backups/us_market_5y_latest.db.zip" data/us_market_5y.db
 
       - name: Upload master DB
         run: |
@@ -134,7 +126,23 @@ jobs:
             --path data/us_market_5y.db \
             --name us_market_5y.db
 
-      - name: Upload master manifest
+      - name: Upload sector ZIPs and manifests
+        run: |
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder sectors --pattern "sector_exports/*.db.zip"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder manifests --pattern "sector_exports/sector_manifest.*"
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
+
+      - name: Upload versioned backup
+        run: |
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
+            upload \
+            --remote-subfolder backups \
+            --path backups/us_market_5y_latest.db.zip \
+            --name us_market_5y_latest.db.zip
+
+      - name: Publish master manifest last
         run: |
           python scripts/gdrive_sync.py \
             --credentials service-account.json \
@@ -143,12 +151,6 @@ jobs:
             --remote-subfolder manifests \
             --path reports/master_manifest.json \
             --name master_manifest.json
-
-      - name: Upload sector ZIPs and manifests
-        run: |
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder sectors --pattern "sector_exports/*.db.zip"
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder manifests --pattern "sector_exports/sector_manifest.*"
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
 
       - name: Remove temporary credentials
         if: always()
