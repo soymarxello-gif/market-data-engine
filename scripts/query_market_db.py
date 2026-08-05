@@ -5,17 +5,22 @@ import csv
 import json
 import sqlite3
 import sys
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 DEFAULT_MIN_DOLLAR_VOLUME = 20_000_000
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def scalar(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...] = ()) -> Any:
@@ -158,13 +163,15 @@ def candidates(
                 i.sma_20,
                 i.sma_50,
                 i.sma_200,
+                i.ema_20,
                 i.rsi_14,
                 i.macd_line,
                 i.macd_signal,
                 i.macd_hist,
                 i.atr_pct_14,
                 i.rel_volume_20,
-                LAG(i.macd_hist) OVER (PARTITION BY i.ticker ORDER BY i.date) AS prev_macd_hist
+                LAG(i.macd_hist, 1) OVER (PARTITION BY i.ticker ORDER BY i.date) AS prev_macd_hist,
+                LAG(i.macd_hist, 2) OVER (PARTITION BY i.ticker ORDER BY i.date) AS prev2_macd_hist
             FROM daily_indicators i
             JOIN assets a ON a.ticker = i.ticker
         )
@@ -182,16 +189,29 @@ def candidates(
             ROUND(rsi_14, 2) AS rsi_14,
             ROUND(macd_hist, 4) AS macd_hist,
             ROUND(macd_hist - COALESCE(prev_macd_hist, 0), 4) AS macd_hist_delta,
+            ROUND(prev_macd_hist - COALESCE(prev2_macd_hist, prev_macd_hist), 4) AS prev_macd_hist_delta,
             ROUND(atr_pct_14, 4) AS atr_pct_14,
             ROUND(rel_volume_20, 3) AS rel_volume_20,
             ROUND((close / NULLIF(sma_50, 0)) - 1, 4) AS dist_sma50,
             ROUND((close / NULLIF(sma_200, 0)) - 1, 4) AS dist_sma200,
+            ROUND((close / NULLIF(ema_20, 0)) - 1, 4) AS dist_ema20,
+            CASE
+                WHEN ((close / NULLIF(ema_20, 0)) - 1) > 0.08
+                  OR (((close / NULLIF(ema_20, 0)) - 1) / NULLIF(atr_pct_14, 0)) > 2.0
+                    THEN 'RESET_REQUIRED'
+                WHEN macd_hist >= COALESCE(prev_macd_hist, macd_hist)
+                 AND prev_macd_hist >= COALESCE(prev2_macd_hist, prev_macd_hist)
+                    THEN 'MOMENTUM_RESEARCH'
+                ELSE 'FORMING_RESEARCH'
+            END AS opportunity_lane,
             ROUND(
                 COALESCE(return_21d, 0) * 0.35
               + COALESCE(return_63d, 0) * 0.25
               + COALESCE(return_5d, 0) * 0.20
               + COALESCE(macd_hist - prev_macd_hist, 0) * 0.10
-              + COALESCE((close / NULLIF(sma_50, 0)) - 1, 0) * 0.10,
+              + COALESCE((close / NULLIF(sma_50, 0)) - 1, 0) * 0.10
+              - MAX(COALESCE((close / NULLIF(ema_20, 0)) - 1 - 0.04, 0), 0) * 1.50
+              - MAX(COALESCE(atr_pct_14 - 0.05, 0), 0) * 0.50,
                 4
             ) AS setup_score
         FROM latest
@@ -205,7 +225,15 @@ def candidates(
           AND macd_hist >= COALESCE(prev_macd_hist, macd_hist)
           {macd_clause}
           {scope_clause}
-        ORDER BY setup_score DESC, dollar_volume DESC
+        ORDER BY
+            CASE
+                WHEN ((close / NULLIF(ema_20, 0)) - 1) > 0.08
+                  OR (((close / NULLIF(ema_20, 0)) - 1) / NULLIF(atr_pct_14, 0)) > 2.0
+                    THEN 1
+                ELSE 0
+            END,
+            setup_score DESC,
+            dollar_volume DESC
         LIMIT ?
         """,
         params,

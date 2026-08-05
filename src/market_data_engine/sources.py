@@ -3,12 +3,16 @@ from __future__ import annotations
 import csv
 import io
 import json
+import random
+import re
+import socket
 import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -38,7 +42,7 @@ def _request_bytes(
     payload: dict | None = None,
     headers: dict[str, str] | None = None,
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
-    retries: int = 1,
+    retries: int = 3,
 ) -> bytes:
     body: bytes | None = None
     request_headers = {"User-Agent": DEFAULT_USER_AGENT}
@@ -54,10 +58,17 @@ def _request_bytes(
             req = Request(url, data=body, headers=request_headers, method=method)
             with urlopen(req, timeout=timeout) as response:
                 return response.read()
-        except (HTTPError, URLError, TimeoutError) as exc:
+        except (HTTPError, URLError, TimeoutError, socket.timeout, ConnectionResetError) as exc:
             last_error = exc
             if attempt < retries:
-                time.sleep(0.75 * (attempt + 1))
+                retry_after = 0.0
+                if isinstance(exc, HTTPError) and exc.headers:
+                    try:
+                        retry_after = float(exc.headers.get("Retry-After", 0) or 0)
+                    except (TypeError, ValueError):
+                        retry_after = 0.0
+                delay = max(retry_after, 0.75 * (2**attempt)) + random.uniform(0.0, 0.25)
+                time.sleep(delay)
     raise SourceError(f"Fetch failed for {url}: {last_error}") from last_error
 
 
@@ -79,7 +90,7 @@ def _to_stooq_symbol(ticker: str) -> str:
 
 def fetch_tradingview_universe(
     *,
-    min_market_cap: float = 2_800_000_000,
+    min_market_cap: float = 2_500_000_000,
     max_rows: int = 8000,
     page_size: int = 1000,
 ) -> pd.DataFrame:
@@ -137,9 +148,9 @@ def fetch_tradingview_universe(
             tv_type = str(record.get("type") or "").lower()
             tv_subtype = str(record.get("subtype") or "").lower()
             tv_typespecs = record.get("typespecs") or []
-            is_adr = any(
-                token in " ".join([tv_type, tv_subtype, description]).lower()
-                for token in ["adr", "depositary", "receipt", "dr"]
+            classification_text = " ".join([tv_type, tv_subtype, description]).lower()
+            is_adr = bool(
+                re.search(r"\b(?:adr|depositary receipt|depositary|receipt)\b", classification_text)
             )
             rows.append(
                 {
@@ -151,7 +162,7 @@ def fetch_tradingview_universe(
                     "industry": record.get("industry"),
                     "market_cap": record.get("market_cap_basic"),
                     "country": record.get("country"),
-                    "currency": record.get("currency") or "USD",
+                    "currency": record.get("currency") or "UNKNOWN",
                     "is_active": True,
                     "source": "tradingview_screener",
                     "source_type": tv_type,
@@ -164,7 +175,22 @@ def fetch_tradingview_universe(
         if len(data) < page_size:
             break
 
-    return pd.DataFrame(rows)
+    frame = pd.DataFrame(rows)
+    total_count = parsed.get("totalCount") if "parsed" in locals() else None
+    try:
+        total_count = int(total_count) if total_count is not None else None
+    except (TypeError, ValueError):
+        total_count = None
+    frame.attrs.update(
+        {
+            "source": "tradingview_screener",
+            "rows_received": len(rows),
+            "source_total_count": total_count,
+            "is_complete": bool(total_count is not None and total_count <= max_rows and len(rows) >= total_count)
+            or bool(total_count is None and len(rows) < max_rows),
+        }
+    )
+    return frame
 
 
 def fetch_yahoo_daily_bars(
@@ -212,7 +238,9 @@ def fetch_yahoo_daily_bars(
         rows.append(
             {
                 "ticker": ticker.upper(),
-                "date": datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d"),
+                "date": datetime.fromtimestamp(ts, tz=UTC)
+                .astimezone(ZoneInfo("America/New_York"))
+                .strftime("%Y-%m-%d"),
                 "open": open_,
                 "high": high,
                 "low": low,
@@ -222,7 +250,54 @@ def fetch_yahoo_daily_bars(
                 "vwap": None,
             }
         )
-    return pd.DataFrame(rows)
+    frame = pd.DataFrame(rows)
+    intraday_excluded = False
+    meta = payload.get("meta") or {}
+    regular_period = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    regular_end = regular_period.get("end")
+    if regular_end and not frame.empty:
+        now_utc = datetime.now(UTC)
+        current_ny_date = now_utc.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+        if now_utc.timestamp() < float(regular_end) + 20 * 60:
+            mask = frame["date"] == current_ny_date
+            intraday_excluded = bool(mask.any())
+            frame = frame.loc[~mask].reset_index(drop=True)
+    actions: list[dict] = []
+    events = payload.get("events") or {}
+    for event in (events.get("splits") or {}).values():
+        event_ts = event.get("date")
+        if event_ts is None:
+            continue
+        actions.append(
+            {
+                "ticker": ticker.upper(),
+                "action_date": datetime.fromtimestamp(event_ts, tz=UTC).strftime("%Y-%m-%d"),
+                "action_type": "split",
+                "value": _split_ratio_value(event),
+                "numerator": _float_or_none(event.get("numerator")),
+                "denominator": _float_or_none(event.get("denominator")),
+                "source": "yahoo",
+            }
+        )
+    for event in (events.get("dividends") or {}).values():
+        event_ts = event.get("date")
+        if event_ts is None:
+            continue
+        actions.append(
+            {
+                "ticker": ticker.upper(),
+                "action_date": datetime.fromtimestamp(event_ts, tz=UTC).strftime("%Y-%m-%d"),
+                "action_type": "dividend",
+                "value": _float_or_none(event.get("amount")),
+                "numerator": None,
+                "denominator": None,
+                "source": "yahoo",
+            }
+        )
+    frame.attrs["corporate_actions"] = actions
+    frame.attrs["intraday_bar_excluded"] = intraday_excluded
+    frame.attrs["bar_policy"] = "CLOSED_DAILY_ONLY"
+    return frame
 
 
 def fetch_stooq_daily_bars(
@@ -258,12 +333,20 @@ def fetch_stooq_daily_bars(
                 "high": _float_or_none(row.get("High")),
                 "low": _float_or_none(row.get("Low")),
                 "close": _float_or_none(row.get("Close")),
-                "adjusted_close": _float_or_none(row.get("Close")),
+                "adjusted_close": None,
                 "volume": _float_or_none(row.get("Volume")),
                 "vwap": None,
             }
         )
-    return pd.DataFrame(rows).dropna(subset=["open", "high", "low", "close", "volume"])
+    frame = pd.DataFrame(rows).dropna(subset=["open", "high", "low", "close", "volume"])
+    frame.attrs.update(
+        {
+            "corporate_actions": [],
+            "adjustment_available": False,
+            "notes": "Stooq CSV does not provide an independently verified adjusted-close series.",
+        }
+    )
+    return frame
 
 
 def fetch_daily_bars(
@@ -294,3 +377,18 @@ def _float_or_none(value):
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _split_ratio_value(event: dict) -> float | None:
+    numerator = _float_or_none(event.get("numerator"))
+    denominator = _float_or_none(event.get("denominator"))
+    if numerator is not None and denominator not in {None, 0}:
+        return numerator / denominator
+    ratio = str(event.get("splitRatio") or "")
+    if ":" in ratio:
+        left, right = ratio.split(":", 1)
+        numerator = _float_or_none(left)
+        denominator = _float_or_none(right)
+        if numerator is not None and denominator not in {None, 0}:
+            return numerator / denominator
+    return _float_or_none(ratio)

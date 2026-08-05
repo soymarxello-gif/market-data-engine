@@ -53,6 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
     indicators = sub.add_parser("compute-indicators")
     indicators.add_argument("--db", required=True)
     indicators.add_argument("--source")
+    indicators.add_argument(
+        "--incremental-days",
+        type=int,
+        help="Recompute only the latest overlap while retaining 420 bars of warm-up history.",
+    )
 
     sample = sub.add_parser("run-sample")
     sample.add_argument("--db", required=True)
@@ -109,7 +114,18 @@ def main() -> None:
             )
         )
     elif args.command == "compute-indicators":
-        print(json.dumps({"daily_indicators_written": compute_and_store_indicators(args.db, args.source)}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "daily_indicators_written": compute_and_store_indicators(
+                        args.db,
+                        args.source,
+                        incremental_days=args.incremental_days,
+                    )
+                },
+                indent=2,
+            )
+        )
     elif args.command == "run-sample":
         print(json.dumps(generate_sample(args.db), indent=2))
     elif args.command == "summarize":

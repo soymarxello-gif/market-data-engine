@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 
 SCHEMA_SQL = """
@@ -19,6 +21,7 @@ CREATE TABLE IF NOT EXISTS assets (
     currency TEXT DEFAULT 'USD',
     is_active INTEGER NOT NULL DEFAULT 1,
     data_status TEXT DEFAULT 'unknown',
+    universe_source TEXT,
     historical_source TEXT,
     last_bar_date TEXT,
     first_seen_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -84,8 +87,41 @@ CREATE TABLE IF NOT EXISTS daily_indicators (
     rel_volume_20 REAL,
     range_pct REAL,
     close_position_in_range REAL,
+    adjustment_factor REAL,
+    price_basis TEXT NOT NULL DEFAULT 'adjusted_close',
     computed_at TEXT DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (ticker, date)
+);
+
+CREATE TABLE IF NOT EXISTS corporate_actions (
+    ticker TEXT NOT NULL REFERENCES assets(ticker),
+    action_date TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    value REAL,
+    numerator REAL,
+    denominator REAL,
+    source TEXT NOT NULL,
+    recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ticker, action_date, action_type, source)
+);
+
+CREATE TABLE IF NOT EXISTS universe_runs (
+    run_id TEXT PRIMARY KEY,
+    as_of_date TEXT NOT NULL,
+    source TEXT NOT NULL,
+    rows_received INTEGER NOT NULL,
+    rows_eligible INTEGER NOT NULL,
+    is_complete INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS universe_snapshots (
+    run_id TEXT NOT NULL REFERENCES universe_runs(run_id),
+    ticker TEXT NOT NULL,
+    as_of_date TEXT NOT NULL,
+    market_cap REAL,
+    source TEXT NOT NULL,
+    PRIMARY KEY (run_id, ticker)
 );
 
 CREATE TABLE IF NOT EXISTS etl_runs (
@@ -114,24 +150,37 @@ CREATE TABLE IF NOT EXISTS quality_events (
 CREATE INDEX IF NOT EXISTS idx_daily_bars_ticker_date ON daily_bars(ticker, date);
 CREATE INDEX IF NOT EXISTS idx_daily_indicators_date ON daily_indicators(date);
 CREATE INDEX IF NOT EXISTS idx_fundamentals_market_cap ON fundamentals_snapshot(as_of_date, market_cap);
+CREATE INDEX IF NOT EXISTS idx_universe_snapshots_date ON universe_snapshots(as_of_date, ticker);
+CREATE INDEX IF NOT EXISTS idx_corporate_actions_ticker_date ON corporate_actions(ticker, action_date);
 """
 
 
-def connect(db_path: str | Path) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: str | Path) -> Iterator[sqlite3.Connection]:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db(db_path: str | Path) -> None:
     with connect(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
         _ensure_column(conn, "assets", "data_status", "TEXT DEFAULT 'unknown'")
+        _ensure_column(conn, "assets", "universe_source", "TEXT")
         _ensure_column(conn, "assets", "historical_source", "TEXT")
         _ensure_column(conn, "assets", "last_bar_date", "TEXT")
+        _ensure_column(conn, "daily_indicators", "adjustment_factor", "REAL")
+        _ensure_column(conn, "daily_indicators", "price_basis", "TEXT NOT NULL DEFAULT 'adjusted_close'")
 
 
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:

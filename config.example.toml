@@ -1,7 +1,7 @@
 [universe]
-min_market_cap_usd = 2800000000
+min_market_cap_usd = 2500000000
 lookback_years = 5
-currency = "USD"
+preserve_reported_currency = true
 allowed_asset_types = ["stock", "adr"]
 allowed_exchanges = ["NYSE", "NASDAQ", "AMEX", "ARCA", "BATS"]
 

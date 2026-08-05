@@ -55,49 +55,60 @@ def compute_indicators(
     frames: list[pd.DataFrame] = []
     for ticker, g in df.groupby("ticker", sort=False):
         g = g.copy().reset_index(drop=True)
-        close = g["close"].astype(float)
+        raw_close = pd.to_numeric(g["close"], errors="coerce").astype(float)
+        adjusted_close = pd.to_numeric(g["adjusted_close"], errors="coerce")
+        valid_adjusted = adjusted_close.gt(0) & raw_close.gt(0)
+        adjustment_factor = (adjusted_close / raw_close).where(valid_adjusted, 1.0)
+        analysis_close = raw_close * adjustment_factor
+        adjusted_ohlc = g[["open", "high", "low", "close"]].astype(float).mul(
+            adjustment_factor,
+            axis=0,
+        )
         volume = g["volume"].astype(float)
 
         out = pd.DataFrame(
             {
                 "ticker": ticker,
                 "date": g["date"],
-                "close": close,
-                "adjusted_close": g["adjusted_close"],
-                "dollar_volume": close * volume,
-                "return_1d": close.pct_change(1),
-                "return_5d": close.pct_change(5),
-                "return_21d": close.pct_change(21),
-                "return_63d": close.pct_change(63),
-                "return_126d": close.pct_change(126),
-                "return_252d": close.pct_change(252),
-                "sma_20": close.rolling(20, min_periods=20).mean(),
-                "sma_50": close.rolling(50, min_periods=50).mean(),
-                "sma_150": close.rolling(150, min_periods=150).mean(),
-                "sma_200": close.rolling(200, min_periods=200).mean(),
-                "ema_20": close.ewm(span=20, adjust=False, min_periods=20).mean(),
-                "rsi_14": _rsi(close, rsi_period),
-                "obv": _obv(close, volume),
-                "atr_14": _atr(g, atr_period),
-                "mom_10": close.diff(10),
-                "mom_20": close.diff(20),
-                "mom_63": close.diff(63),
-                "mom_126": close.diff(126),
-                "mom_252": close.diff(252),
+                "close": raw_close,
+                "adjusted_close": analysis_close,
+                "dollar_volume": raw_close * volume,
+                "return_1d": analysis_close.pct_change(1),
+                "return_5d": analysis_close.pct_change(5),
+                "return_21d": analysis_close.pct_change(21),
+                "return_63d": analysis_close.pct_change(63),
+                "return_126d": analysis_close.pct_change(126),
+                "return_252d": analysis_close.pct_change(252),
+                "sma_20": analysis_close.rolling(20, min_periods=20).mean(),
+                "sma_50": analysis_close.rolling(50, min_periods=50).mean(),
+                "sma_150": analysis_close.rolling(150, min_periods=150).mean(),
+                "sma_200": analysis_close.rolling(200, min_periods=200).mean(),
+                "ema_20": analysis_close.ewm(span=20, adjust=False, min_periods=20).mean(),
+                "rsi_14": _rsi(analysis_close, rsi_period),
+                "obv": _obv(analysis_close, volume),
+                "atr_14": _atr(adjusted_ohlc, atr_period),
+                "mom_10": analysis_close.diff(10),
+                "mom_20": analysis_close.diff(20),
+                "mom_63": analysis_close.diff(63),
+                "mom_126": analysis_close.diff(126),
+                "mom_252": analysis_close.diff(252),
                 "rel_volume_20": volume / volume.rolling(20, min_periods=20).mean(),
-                "range_pct": (g["high"] - g["low"]) / close.replace(0, np.nan),
-                "close_position_in_range": (close - g["low"])
-                / (g["high"] - g["low"]).replace(0, np.nan),
+                "range_pct": (adjusted_ohlc["high"] - adjusted_ohlc["low"])
+                / analysis_close.replace(0, np.nan),
+                "close_position_in_range": (analysis_close - adjusted_ohlc["low"])
+                / (adjusted_ohlc["high"] - adjusted_ohlc["low"]).replace(0, np.nan),
+                "adjustment_factor": adjustment_factor,
+                "price_basis": np.where(valid_adjusted, "adjusted_close", "raw_close_fallback"),
             }
         )
-        ema_fast = close.ewm(span=macd_fast, adjust=False, min_periods=macd_fast).mean()
-        ema_slow = close.ewm(span=macd_slow, adjust=False, min_periods=macd_slow).mean()
+        ema_fast = analysis_close.ewm(span=macd_fast, adjust=False, min_periods=macd_fast).mean()
+        ema_slow = analysis_close.ewm(span=macd_slow, adjust=False, min_periods=macd_slow).mean()
         out["macd_line"] = ema_fast - ema_slow
         out["macd_signal"] = out["macd_line"].ewm(
             span=macd_signal, adjust=False, min_periods=macd_signal
         ).mean()
         out["macd_hist"] = out["macd_line"] - out["macd_signal"]
-        out["atr_pct_14"] = out["atr_14"] / close.replace(0, np.nan)
+        out["atr_pct_14"] = out["atr_14"] / analysis_close.replace(0, np.nan)
         frames.append(out)
 
     result = pd.concat(frames, ignore_index=True)

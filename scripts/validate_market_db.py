@@ -4,17 +4,24 @@ import argparse
 import json
 import sqlite3
 import sys
-from datetime import date, datetime
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 REQUIRED_TABLES = {
     "assets": {"ticker", "name", "asset_type", "sector", "industry", "data_status", "last_bar_date"},
     "daily_bars": {"ticker", "date", "open", "high", "low", "close", "adjusted_close", "volume", "source"},
-    "daily_indicators": {"ticker", "date", "close", "rsi_14", "macd_line", "macd_signal", "atr_14", "rel_volume_20"},
+    "daily_indicators": {
+        "ticker", "date", "close", "rsi_14", "macd_line", "macd_signal",
+        "atr_14", "rel_volume_20", "adjustment_factor", "price_basis",
+    },
     "fundamentals_snapshot": {"ticker", "as_of_date", "market_cap", "source"},
     "quality_events": {"id", "severity", "code", "message"},
+    "corporate_actions": {"ticker", "action_date", "action_type", "source"},
+    "universe_runs": {"run_id", "as_of_date", "source", "is_complete"},
+    "universe_snapshots": {"run_id", "ticker", "as_of_date", "market_cap", "source"},
 }
 
 OPTIONAL_TABLES = {
@@ -22,10 +29,14 @@ OPTIONAL_TABLES = {
 }
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def scalar(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...] = ()) -> Any:
@@ -79,7 +90,13 @@ def latest_ticker_snapshot(conn: sqlite3.Connection, tickers: list[str]) -> list
     return rows
 
 
-def validate(db_path: Path, max_stale_days: int, sample_tickers: list[str]) -> tuple[dict[str, Any], list[str]]:
+def validate(
+    db_path: Path,
+    max_stale_days: int,
+    sample_tickers: list[str],
+    min_history_coverage: float = 0.98,
+    min_latest_coverage: float = 0.95,
+) -> tuple[dict[str, Any], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
     report: dict[str, Any] = {
@@ -127,8 +144,22 @@ def validate(db_path: Path, max_stale_days: int, sample_tickers: list[str]) -> t
             "fundamentals_snapshot": scalar(conn, "SELECT COUNT(*) FROM fundamentals_snapshot"),
             "quality_events": scalar(conn, "SELECT COUNT(*) FROM quality_events"),
             "sectors": scalar(conn, "SELECT COUNT(DISTINCT sector) FROM assets WHERE sector IS NOT NULL"),
+            "universe_runs": scalar(conn, "SELECT COUNT(*) FROM universe_runs"),
+            "corporate_actions": scalar(conn, "SELECT COUNT(*) FROM corporate_actions"),
         }
         report["counts"] = counts
+
+        active_assets = counts["assets_active"]
+        history_coverage = counts["assets_with_history"] / active_assets if active_assets else 1.0
+        report["coverage"] = {
+            "history_coverage": round(history_coverage, 6),
+            "minimum_history_coverage": min_history_coverage,
+        }
+        if history_coverage < min_history_coverage:
+            errors.append(
+                "Active-asset history coverage is insufficient: "
+                f"{history_coverage:.2%} < {min_history_coverage:.2%}"
+            )
 
         date_range = conn.execute("SELECT MIN(date), MAX(date) FROM daily_bars").fetchone()
         first_bar_date = date_range[0]
@@ -141,6 +172,38 @@ def validate(db_path: Path, max_stale_days: int, sample_tickers: list[str]) -> t
             report["date_range"]["stale_calendar_days"] = stale_days
             if stale_days > max_stale_days:
                 errors.append(f"Last bar date is stale: {last_bar_date} ({stale_days} calendar days old)")
+            cutoff = (date.today() - timedelta(days=max_stale_days)).isoformat()
+            latest_assets = scalar(
+                conn,
+                """
+                SELECT COUNT(*)
+                FROM assets a
+                WHERE a.is_active = 1
+                  AND EXISTS (
+                      SELECT 1 FROM daily_bars b
+                      WHERE b.ticker = a.ticker AND b.date >= ?
+                  )
+                  AND EXISTS (
+                      SELECT 1 FROM daily_indicators i
+                      WHERE i.ticker = a.ticker AND i.date >= ?
+                  )
+                """,
+                (cutoff, cutoff),
+            )
+            latest_coverage = latest_assets / active_assets if active_assets else 1.0
+            report["coverage"].update(
+                {
+                    "latest_assets": latest_assets,
+                    "latest_coverage": round(latest_coverage, 6),
+                    "minimum_latest_coverage": min_latest_coverage,
+                    "freshness_cutoff": cutoff,
+                }
+            )
+            if latest_coverage < min_latest_coverage:
+                errors.append(
+                    "Fresh bar/indicator coverage is insufficient: "
+                    f"{latest_coverage:.2%} < {min_latest_coverage:.2%}"
+                )
         else:
             errors.append("Could not parse last bar date")
 
@@ -201,6 +264,21 @@ def validate(db_path: Path, max_stale_days: int, sample_tickers: list[str]) -> t
                    OR i.atr_14 IS NULL
                 """,
             ),
+            "latest_raw_price_basis": scalar(
+                conn,
+                """
+                WITH latest AS (
+                    SELECT ticker, MAX(date) AS date
+                    FROM daily_indicators
+                    GROUP BY ticker
+                )
+                SELECT COUNT(*)
+                FROM latest l
+                JOIN daily_indicators i
+                  ON i.ticker = l.ticker AND i.date = l.date
+                WHERE i.price_basis != 'adjusted_close'
+                """,
+            ),
         }
         report["quality"] = quality
 
@@ -212,6 +290,11 @@ def validate(db_path: Path, max_stale_days: int, sample_tickers: list[str]) -> t
             errors.append(f"Assets marked ok but without bars: {quality['latest_assets_without_bars']}")
         if quality["latest_indicator_nulls"]:
             warnings.append(f"Latest indicator rows with missing core indicators: {quality['latest_indicator_nulls']}")
+        if quality["latest_raw_price_basis"]:
+            warnings.append(
+                "Latest indicator rows using raw-close fallback: "
+                f"{quality['latest_raw_price_basis']}"
+            )
 
         top_sectors = conn.execute(
             """
@@ -234,6 +317,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Validate a downloaded US market SQLite database.")
     parser.add_argument("--db", required=True, help="Path to us_market_5y.db or a sector database.")
     parser.add_argument("--max-stale-days", type=int, default=7)
+    parser.add_argument("--min-history-coverage", type=float, default=0.98)
+    parser.add_argument("--min-latest-coverage", type=float, default=0.95)
     parser.add_argument(
         "--sample-tickers",
         default="AAPL,MSFT,NVDA,META,GOOGL,TSLA",
@@ -249,7 +334,13 @@ def main() -> None:
         print(json.dumps({"status": "error", "error": f"DB not found: {db_path}"}, indent=2))
         sys.exit(2)
     sample_tickers = [ticker.strip().upper() for ticker in args.sample_tickers.split(",") if ticker.strip()]
-    report, errors = validate(db_path, args.max_stale_days, sample_tickers)
+    report, errors = validate(
+        db_path,
+        args.max_stale_days,
+        sample_tickers,
+        args.min_history_coverage,
+        args.min_latest_coverage,
+    )
     report["status"] = "error" if errors else "ok"
     print(json.dumps(report, indent=2, default=str))
     sys.exit(2 if errors else 0)

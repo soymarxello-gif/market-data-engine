@@ -77,8 +77,12 @@ Actions > Update market data > Run workflow
 
 La primera ejecucion puede tardar bastante porque reconstruye 5 anios para todo
 el universo. Las ejecuciones siguientes descargan la DB desde Drive, refrescan
-el ultimo tramo historico, recalculan indicadores, exportan sectores y suben
-todo de nuevo a Drive.
+el ultimo tramo historico, recalculan el solapamiento necesario de indicadores,
+validan cobertura y frescura, exportan sectores y suben todo de nuevo a Drive.
+Si aparece un split nuevo se fuerza el refresco historico y de indicadores.
+
+La publicacion se detiene si falla integridad, calidad o cobertura. Antes de
+reemplazar el master se sube un ZIP versionado a `backups/`.
 
 ## Horario
 

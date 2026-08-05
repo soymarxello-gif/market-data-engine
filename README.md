@@ -1,6 +1,6 @@
 # US Market Data Engine
 
-Base local para construir y actualizar diariamente un universo de acciones comunes y ADRs US-listed con market cap mayor a USD 2.8B, usando 5 años de barras diarias y features tecnicos para swing trading long.
+Base local para construir y actualizar diariamente un universo de acciones comunes y ADRs US-listed con market cap mayor o igual a USD 2.5B, usando 5 años de barras diarias y features tecnicos para swing trading long. La moneda informada se conserva como metadata y no bloquea la descarga.
 
 ## Objetivo
 
@@ -11,6 +11,15 @@ Este modulo separa la base historica cruda de las vistas operativas:
 - `daily_bars`: OHLCV diario ajustable a 5 años.
 - `daily_indicators`: RSI, MACD, OBV, ATR, MOM, medias, volumen relativo y retornos.
 - `etl_runs` / `quality_events`: control de ejecuciones y calidad de datos.
+- `universe_runs` / `universe_snapshots`: universo reproducible por fecha.
+- `corporate_actions`: splits y dividendos observados en Yahoo.
+
+Los indicadores de precio se calculan con OHLC ajustado cuando Yahoo entrega
+`adjusted_close`. El precio bruto se conserva para volumen monetario. Si una
+fuente no ofrece ajuste verificable, la fila queda marcada como
+`raw_close_fallback` y la validacion lo declara.
+
+Los errores OHLCV bloqueantes se registran, pero el lote no se persiste.
 
 La ventana recomendada es 5 años. Para calculos diarios, 3 años alcanza para MACD/RSI/ATR, pero 5 años mejora:
 
@@ -62,7 +71,9 @@ Para validar una base sectorial descomprimida:
 python scripts/validate_market_db.py --db ./data/sectors/us_market_5y_sector_Technology.db
 ```
 
-La salida termina con `"status": "ok"` cuando no hay errores bloqueantes.
+La salida termina con `"status": "ok"` cuando no hay errores bloqueantes. La
+validacion exige por defecto 98% de cobertura historica y 95% de cobertura
+fresca entre los activos activos; una base parcial ya no puede aprobar.
 
 ## Consultar rotacion y candidatos
 
@@ -97,6 +108,10 @@ Filtros utiles:
 - `--min-dollar-volume 50000000`
 - `--rsi-min 25 --rsi-max 65`
 - `--allow-negative-macd-hist`
+
+Este ranking es un prefiltro de investigacion. No reemplaza un motor de setups,
+MACD semanal, earnings, riesgo, niveles ni calidad de ejecucion, y no debe
+interpretarse como recomendacion operativa.
 
 ## Uso en Windows con Google Drive
 
