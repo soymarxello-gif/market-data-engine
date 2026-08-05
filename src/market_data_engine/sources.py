@@ -90,7 +90,7 @@ def _to_stooq_symbol(ticker: str) -> str:
 
 def fetch_tradingview_universe(
     *,
-    min_market_cap: float = 2_800_000_000,
+    min_market_cap: float = 2_500_000_000,
     max_rows: int = 8000,
     page_size: int = 1000,
 ) -> pd.DataFrame:
@@ -238,7 +238,9 @@ def fetch_yahoo_daily_bars(
         rows.append(
             {
                 "ticker": ticker.upper(),
-                "date": datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d"),
+                "date": datetime.fromtimestamp(ts, tz=UTC)
+                .astimezone(ZoneInfo("America/New_York"))
+                .strftime("%Y-%m-%d"),
                 "open": open_,
                 "high": high,
                 "low": low,

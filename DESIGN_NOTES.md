@@ -14,7 +14,7 @@ Estas son las piezas que conviene tomar como referencia, sin copiar proyectos co
 ## Decisiones para este motor
 
 1. Ventana historica base: 5 anios diarios.
-2. Universo: acciones comunes y ADRs US-listed, market cap >= 2.8B y activas. La moneda se conserva, pero no actua como bloqueo de descarga.
+2. Universo: acciones comunes y ADRs US-listed, market cap >= 2.5B y activas. La moneda se conserva, pero no actua como bloqueo de descarga.
 3. Excluir: ETFs, fondos, preferreds, units, warrants, derechos, SPACs puros y OTC no deseado.
 4. Guardar OHLCV y `adjusted_close`; calcular indicadores sobre base ajustada y forzar refresco historico ante splits nuevos.
 5. Guardar indicadores diarios por ticker, no solo calcularlos en memoria.

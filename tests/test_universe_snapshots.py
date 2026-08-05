@@ -83,3 +83,16 @@ def test_universe_does_not_invent_usd_or_exclude_operating_trust_names() -> None
     filtered = filter_universe(assets)
 
     assert set(filtered["ticker"]) == {"NTRS", "FOREIGN"}
+
+
+def test_universe_excludes_provider_incompatible_symbols() -> None:
+    assets = pd.DataFrame(
+        [
+            _asset("AAPL", "Apple Inc"),
+            _asset("AXIA/PC", "Unsupported Preferred Symbol"),
+        ]
+    )
+
+    filtered = filter_universe(assets)
+
+    assert filtered["ticker"].tolist() == ["AAPL"]

@@ -1,6 +1,6 @@
 # US Market Data Engine
 
-Base local para construir y actualizar diariamente un universo de acciones comunes y ADRs US-listed con market cap mayor a USD 2.8B, usando 5 años de barras diarias y features tecnicos para swing trading long. La moneda informada se conserva como metadata y no bloquea la descarga.
+Base local para construir y actualizar diariamente un universo de acciones comunes y ADRs US-listed con market cap mayor o igual a USD 2.5B, usando 5 años de barras diarias y features tecnicos para swing trading long. La moneda informada se conserva como metadata y no bloquea la descarga.
 
 ## Objetivo
 

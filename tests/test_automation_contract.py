@@ -14,3 +14,6 @@ def test_workflow_validates_and_uploads_backup_before_master() -> None:
     assert "Run unit tests" in workflow
     assert "validate_market_db.py" in workflow
     assert "--remote-subfolder backups" in workflow
+    assert "Build master manifest" in workflow
+    assert "master_manifest.json" in workflow
+    assert "set -o pipefail" in workflow

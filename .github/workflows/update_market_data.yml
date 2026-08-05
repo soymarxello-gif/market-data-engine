@@ -90,11 +90,20 @@ jobs:
 
       - name: Validate updated market database
         run: |
+          set -o pipefail
+          mkdir -p reports
           python scripts/validate_market_db.py \
             --db data/us_market_5y.db \
             --max-stale-days 7 \
             --min-history-coverage 0.98 \
-            --min-latest-coverage 0.95
+            --min-latest-coverage 0.95 | tee reports/master_validation.json
+
+      - name: Build master manifest
+        run: |
+          python scripts/build_master_manifest.py \
+            --db data/us_market_5y.db \
+            --validation-json reports/master_validation.json \
+            --out reports/master_manifest.json
 
       - name: Export sector databases
         run: |
@@ -124,6 +133,16 @@ jobs:
             --remote-subfolder master \
             --path data/us_market_5y.db \
             --name us_market_5y.db
+
+      - name: Upload master manifest
+        run: |
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
+            upload \
+            --remote-subfolder manifests \
+            --path reports/master_manifest.json \
+            --name master_manifest.json
 
       - name: Upload sector ZIPs and manifests
         run: |

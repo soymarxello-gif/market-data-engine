@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 import sys
 import uuid
@@ -26,7 +28,7 @@ def upsert_assets(
     assets: pd.DataFrame,
     *,
     source: str = "dataframe",
-    min_market_cap: float = 2_800_000_000,
+    min_market_cap: float = 2_500_000_000,
 ) -> int:
     df = filter_universe(assets, min_market_cap=min_market_cap)
     records = [
@@ -223,7 +225,7 @@ def fetch_and_store_universe(
     db_path: str | Path,
     *,
     source: str = "tradingview",
-    min_market_cap: float = 2_800_000_000,
+    min_market_cap: float = 2_500_000_000,
     max_rows: int = 8000,
 ) -> int:
     init_db(db_path)
@@ -240,13 +242,25 @@ def fetch_and_store_universe(
         source="tradingview_screener",
         min_market_cap=min_market_cap,
     )
-    _store_universe_snapshot(
+    snapshot_run_id = _store_universe_snapshot(
         db_path,
         eligible,
         source="tradingview_screener",
         rows_received=rows_received,
         is_complete=is_complete,
     )
+    eligible_tickers = set(eligible["ticker"].astype(str))
+    for ticker in assets.loc[~assets["ticker"].astype(str).isin(eligible_tickers), "ticker"].astype(str):
+        if "/" in ticker or not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]*", ticker):
+            _log_quality_event(
+                db_path,
+                snapshot_run_id,
+                ticker,
+                None,
+                "warning",
+                "unsupported_provider_symbol",
+                "Excluded from provider downloads: symbol contains unsupported characters.",
+            )
     return loaded
 
 
@@ -679,8 +693,6 @@ def _mark_asset_data_status(
 
 
 def json_dumps_compact(value: dict) -> str:
-    import json
-
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
