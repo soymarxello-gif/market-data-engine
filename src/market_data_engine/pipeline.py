@@ -291,7 +291,7 @@ def _store_universe_snapshot(
             SELECT run_id
             FROM universe_runs
             WHERE source=? AND is_complete=1
-            ORDER BY created_at DESC, run_id DESC
+            ORDER BY as_of_date DESC, created_at DESC, run_id DESC
             LIMIT 1
             """,
             (source,),
