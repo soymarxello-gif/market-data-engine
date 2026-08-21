@@ -26,6 +26,7 @@ def build_manifest(
     validation_path: Path | None = None,
     archive_path: Path | None = None,
     archive_parts: list[Path] | None = None,
+    indicator_retention_days: int | None = None,
 ) -> dict:
     validation: dict = {}
     if validation_path and validation_path.exists():
@@ -62,6 +63,7 @@ def build_manifest(
             "latest_coverage": round(latest_assets / active_assets, 6) if active_assets else 1.0,
             "daily_bars": scalar("SELECT COUNT(*) FROM daily_bars"),
             "daily_indicators": scalar("SELECT COUNT(*) FROM daily_indicators"),
+            "earliest_indicator_date": scalar("SELECT MIN(date) FROM daily_indicators"),
             "sectors": scalar("SELECT COUNT(DISTINCT sector) FROM assets WHERE sector IS NOT NULL"),
             "validation_status": validation.get("status", "unknown"),
             "validation_errors": validation.get("errors", []),
@@ -83,6 +85,12 @@ def build_manifest(
                 }
                 for part in sorted(archive_parts)
             ]
+        if indicator_retention_days is not None:
+            payload.update(
+                distribution_profile="ANALISTA_READ_ONLY_V1",
+                indicator_retention_days=indicator_retention_days,
+                historical_indicators_recomputable=True,
+            )
     return payload
 
 
@@ -92,6 +100,7 @@ def main() -> None:
     parser.add_argument("--validation-json")
     parser.add_argument("--archive")
     parser.add_argument("--archive-parts-glob")
+    parser.add_argument("--indicator-retention-days", type=int)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     output = Path(args.out)
@@ -103,6 +112,7 @@ def main() -> None:
         [Path(path) for path in glob.glob(args.archive_parts_glob)]
         if args.archive_parts_glob
         else None,
+        args.indicator_retention_days,
     )
     output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(json.dumps(payload, indent=2))

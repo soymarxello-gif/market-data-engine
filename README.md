@@ -124,6 +124,12 @@ se conservan localmente, no en Drive. El ZIP se divide en partes de 90 MiB para
 mantener cada objeto dentro de limites de transferencia previsibles; el
 manifiesto publica checksum y tamano de cada parte y del archivo reconstruido.
 
+La copia distribuida conserva toda la historia OHLCV y 180 dias de indicadores
+persistidos. Ese horizonte cubre la actualizacion incremental y la auditoria
+reciente; los indicadores mas antiguos se regeneran deterministicamente desde
+las barras cuando se requieren. Antes de compactar, la base completa se valida,
+y los respaldos historicos completos permanecen en el equipo local.
+
 La base maestra ya contiene los 20 sectores canonicos, por lo que los 20 ZIP
 sectoriales no son necesarios para Analista ni para consultas normales.
 

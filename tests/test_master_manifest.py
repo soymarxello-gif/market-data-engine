@@ -30,7 +30,12 @@ def test_master_manifest_contains_contract_and_checksum(tmp_path) -> None:
     midpoint = len(content) // 2
     part_a.write_bytes(content[:midpoint])
     part_b.write_bytes(content[midpoint:])
-    manifest = build_manifest(db, archive_path=archive, archive_parts=[part_a, part_b])
+    manifest = build_manifest(
+        db,
+        archive_path=archive,
+        archive_parts=[part_a, part_b],
+        indicator_retention_days=180,
+    )
 
     assert manifest["schema_version"] == 3
     assert manifest["latest_bar_date"] == "2026-08-03"
@@ -43,3 +48,6 @@ def test_master_manifest_contains_contract_and_checksum(tmp_path) -> None:
         "market.db.zip.part000",
         "market.db.zip.part001",
     ]
+    assert manifest["distribution_profile"] == "ANALISTA_READ_ONLY_V1"
+    assert manifest["indicator_retention_days"] == 180
+    assert manifest["historical_indicators_recomputable"] is True

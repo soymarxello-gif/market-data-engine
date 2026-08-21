@@ -103,10 +103,24 @@ jobs:
             --min-history-coverage 0.98 \
             --min-latest-coverage 0.95 | tee reports/master_validation.json
 
+      - name: Build compact distribution database
+        run: |
+          python scripts/build_distribution_db.py \
+            --source data/us_market_5y.db \
+            --out distribution/us_market_5y.db \
+            --indicator-retention-days 180 \
+            --report reports/distribution_build.json
+          python scripts/validate_market_db.py \
+            --db distribution/us_market_5y.db \
+            --max-stale-days 7 \
+            --min-history-coverage 0.98 \
+            --min-latest-coverage 0.95 \
+            --indicator-retention-days 180 | tee reports/distribution_validation.json
+
       - name: Prepare compressed master
         run: |
           mkdir -p master_publish
-          (cd data && zip -1 ../master_publish/us_market_5y.db.zip us_market_5y.db)
+          (cd distribution && zip -1 ../master_publish/us_market_5y.db.zip us_market_5y.db)
           split -b 90M -d -a 3 \
             master_publish/us_market_5y.db.zip \
             master_publish/us_market_5y.db.zip.part
@@ -114,10 +128,11 @@ jobs:
       - name: Build master manifest
         run: |
           python scripts/build_master_manifest.py \
-            --db data/us_market_5y.db \
+            --db distribution/us_market_5y.db \
             --archive master_publish/us_market_5y.db.zip \
             --archive-parts-glob "master_publish/us_market_5y.db.zip.part*" \
-            --validation-json reports/master_validation.json \
+            --validation-json reports/distribution_validation.json \
+            --indicator-retention-days 180 \
             --out reports/master_manifest.json
 
       - name: Upload compressed master parts

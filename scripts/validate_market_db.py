@@ -96,6 +96,7 @@ def validate(
     sample_tickers: list[str],
     min_history_coverage: float = 0.98,
     min_latest_coverage: float = 0.95,
+    indicator_retention_days: int | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -215,6 +216,38 @@ def validate(
         else:
             errors.append("Could not parse last bar date")
 
+        if indicator_retention_days is not None:
+            indicator_cutoff = scalar(
+                conn,
+                "SELECT date(MAX(date), ?) FROM daily_indicators",
+                (f"-{indicator_retention_days} days",),
+            )
+            report["indicator_retention"] = {
+                "mode": "BOUNDED_RECENT_HISTORY",
+                "days": indicator_retention_days,
+                "cutoff": indicator_cutoff,
+                "historical_indicators_recomputable": True,
+            }
+            missing_indicator_sql = """
+                SELECT COUNT(*)
+                FROM daily_bars b
+                LEFT JOIN daily_indicators i
+                  ON i.ticker = b.ticker
+                 AND i.date = b.date
+                WHERE b.date >= ? AND i.ticker IS NULL
+            """
+            missing_indicator_params = (indicator_cutoff,)
+        else:
+            missing_indicator_sql = """
+                SELECT COUNT(*)
+                FROM daily_bars b
+                LEFT JOIN daily_indicators i
+                  ON i.ticker = b.ticker
+                 AND i.date = b.date
+                WHERE i.ticker IS NULL
+            """
+            missing_indicator_params = ()
+
         quality = {
             "bad_ohlc_rows": scalar(
                 conn,
@@ -230,15 +263,7 @@ def validate(
                 """,
             ),
             "bars_without_indicator_row": scalar(
-                conn,
-                """
-                SELECT COUNT(*)
-                FROM daily_bars b
-                LEFT JOIN daily_indicators i
-                  ON i.ticker = b.ticker
-                 AND i.date = b.date
-                WHERE i.ticker IS NULL
-                """,
+                conn, missing_indicator_sql, missing_indicator_params
             ),
             "latest_assets_without_bars": scalar(
                 conn,
@@ -327,6 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-stale-days", type=int, default=7)
     parser.add_argument("--min-history-coverage", type=float, default=0.98)
     parser.add_argument("--min-latest-coverage", type=float, default=0.95)
+    parser.add_argument("--indicator-retention-days", type=int)
     parser.add_argument(
         "--sample-tickers",
         default="AAPL,MSFT,NVDA,META,GOOGL,TSLA",
@@ -348,6 +374,7 @@ def main() -> None:
         sample_tickers,
         args.min_history_coverage,
         args.min_latest_coverage,
+        args.indicator_retention_days,
     )
     report["status"] = "error" if errors else "ok"
     print(json.dumps(report, indent=2, default=str))
