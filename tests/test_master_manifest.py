@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import zipfile
 
 from market_data_engine.db import init_db
 from scripts.build_master_manifest import build_manifest
@@ -20,9 +21,25 @@ def test_master_manifest_contains_contract_and_checksum(tmp_path) -> None:
             "INSERT INTO daily_indicators(ticker,date,close,adjusted_close,price_basis) VALUES('AAA','2026-08-03',10.5,10.5,'adjusted_close')"
         )
 
-    manifest = build_manifest(db)
+    archive = tmp_path / "market.db.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        output.write(db, arcname="us_market_5y.db")
+    part_a = tmp_path / "market.db.zip.part000"
+    part_b = tmp_path / "market.db.zip.part001"
+    content = archive.read_bytes()
+    midpoint = len(content) // 2
+    part_a.write_bytes(content[:midpoint])
+    part_b.write_bytes(content[midpoint:])
+    manifest = build_manifest(db, archive_path=archive, archive_parts=[part_a, part_b])
 
-    assert manifest["schema_version"] == 2
+    assert manifest["schema_version"] == 3
     assert manifest["latest_bar_date"] == "2026-08-03"
     assert manifest["latest_coverage"] == 1.0
     assert len(manifest["database_sha256"]) == 64
+    assert manifest["archive_file"] == "market.db.zip"
+    assert manifest["archive_size_bytes"] == archive.stat().st_size
+    assert len(manifest["archive_sha256"]) == 64
+    assert [item["file"] for item in manifest["archive_parts"]] == [
+        "market.db.zip.part000",
+        "market.db.zip.part001",
+    ]

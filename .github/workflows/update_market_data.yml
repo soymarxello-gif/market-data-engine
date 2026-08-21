@@ -43,27 +43,21 @@ jobs:
           print("service account json ok")
           PY
 
-      - name: Reclaim Drive revision storage
+      - name: Download compressed master parts if present
         run: |
           python scripts/gdrive_sync.py \
             --credentials service-account.json \
             --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
-            prune-revisions \
+            download-prefix \
             --remote-subfolder master \
-            --name us_market_5y.db \
-            --keep 1 \
+            --prefix us_market_5y.db.zip.part \
+            --dest-dir data/master_parts \
             --optional
-
-      - name: Download current master DB if present
-        run: |
-          python scripts/gdrive_sync.py \
-            --credentials service-account.json \
-            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
-            download \
-            --remote-subfolder master \
-            --name us_market_5y.db \
-            --dest data/us_market_5y.db \
-            --optional
+          if compgen -G "data/master_parts/us_market_5y.db.zip.part*" > /dev/null; then
+            cat data/master_parts/us_market_5y.db.zip.part* > data/us_market_5y.db.zip
+            unzip -t data/us_market_5y.db.zip
+            unzip -p data/us_market_5y.db.zip us_market_5y.db > data/us_market_5y.db
+          fi
 
       - name: Validate downloaded master DB
         run: |
@@ -109,22 +103,31 @@ jobs:
             --min-history-coverage 0.98 \
             --min-latest-coverage 0.95 | tee reports/master_validation.json
 
+      - name: Prepare compressed master
+        run: |
+          mkdir -p master_publish
+          (cd data && zip -1 ../master_publish/us_market_5y.db.zip us_market_5y.db)
+          split -b 90M -d -a 3 \
+            master_publish/us_market_5y.db.zip \
+            master_publish/us_market_5y.db.zip.part
+
       - name: Build master manifest
         run: |
           python scripts/build_master_manifest.py \
             --db data/us_market_5y.db \
+            --archive master_publish/us_market_5y.db.zip \
+            --archive-parts-glob "master_publish/us_market_5y.db.zip.part*" \
             --validation-json reports/master_validation.json \
             --out reports/master_manifest.json
 
-      - name: Upload master DB
+      - name: Upload compressed master parts
         run: |
           python scripts/gdrive_sync.py \
             --credentials service-account.json \
             --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
-            upload \
+            upload-glob \
             --remote-subfolder master \
-            --path data/us_market_5y.db \
-            --name us_market_5y.db
+            --pattern "master_publish/us_market_5y.db.zip.part*"
 
       - name: Upload operational log
         run: |
@@ -139,16 +142,6 @@ jobs:
             --remote-subfolder manifests \
             --path reports/master_manifest.json \
             --name master_manifest.json
-
-      - name: Keep only the active master revision
-        run: |
-          python scripts/gdrive_sync.py \
-            --credentials service-account.json \
-            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
-            prune-revisions \
-            --remote-subfolder master \
-            --name us_market_5y.db \
-            --keep 1
 
       - name: Remove temporary credentials
         if: always()

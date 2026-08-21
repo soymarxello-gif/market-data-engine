@@ -115,12 +115,14 @@ interpretarse como recomendacion operativa.
 
 ## Uso en Windows con Google Drive
 
-La publicacion diaria conserva en Drive solo la base maestra activa, su
+La publicacion diaria conserva en Drive solo la base maestra comprimida activa, su
 manifiesto y el log operativo. Las revisiones antiguas del archivo SQLite se
-eliminan despues de una publicacion valida para evitar que cada actualizacion
-consuma nuevamente mas de 1 GB de cuota. Los ZIP sectoriales se generan solo
-cuando se necesitan para distribucion y los respaldos historicos se conservan
-localmente, no en Drive.
+limitan por el ciclo normal de Drive; al publicar el master como ZIP cada
+revision ocupa menos de la mitad que el SQLite sin comprimir. Los ZIP sectoriales
+se generan solo cuando se necesitan para distribucion y los respaldos historicos
+se conservan localmente, no en Drive. El ZIP se divide en partes de 90 MiB para
+mantener cada objeto dentro de limites de transferencia previsibles; el
+manifiesto publica checksum y tamano de cada parte y del archivo reconstruido.
 
 La base maestra ya contiene los 20 sectores canonicos, por lo que los 20 ZIP
 sectoriales no son necesarios para Analista ni para consultas normales.

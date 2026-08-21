@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import os
 from pathlib import Path
 
@@ -82,6 +83,52 @@ def download_file(svc, parent_id: str, name: str, dest: Path, optional: bool) ->
             _, done = downloader.next_chunk()
     print(f"downloaded {name} -> {dest}")
     return True
+
+
+def list_children(svc, parent_id: str) -> list[dict]:
+    items: list[dict] = []
+    page_token: str | None = None
+    while True:
+        response = (
+            svc.files()
+            .list(
+                q=f"'{parent_id}' in parents and trashed = false",
+                fields="nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+                pageToken=page_token,
+                pageSize=1000,
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+            )
+            .execute()
+        )
+        items.extend(response.get("files", []))
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            return items
+
+
+def download_prefix(
+    svc,
+    parent_id: str,
+    prefix: str,
+    dest_dir: Path,
+    optional: bool,
+) -> list[Path]:
+    items = sorted(
+        (item for item in list_children(svc, parent_id) if fnmatch.fnmatch(item["name"], f"{prefix}*")),
+        key=lambda item: item["name"],
+    )
+    if not items:
+        if optional:
+            print(f"optional prefix not found: {prefix}")
+            return []
+        raise FileNotFoundError(prefix)
+    outputs = []
+    for item in items:
+        destination = dest_dir / item["name"]
+        download_file(svc, parent_id, item["name"], destination, optional=False)
+        outputs.append(destination)
+    return outputs
 
 
 def upload_file(svc, parent_id: str, path: Path, name: str | None = None) -> str:
@@ -182,6 +229,12 @@ def main() -> None:
     download.add_argument("--dest", required=True)
     download.add_argument("--optional", action="store_true")
 
+    download_many = sub.add_parser("download-prefix")
+    download_many.add_argument("--remote-subfolder", required=True)
+    download_many.add_argument("--prefix", required=True)
+    download_many.add_argument("--dest-dir", required=True)
+    download_many.add_argument("--optional", action="store_true")
+
     upload = sub.add_parser("upload")
     upload.add_argument("--remote-subfolder", required=True)
     upload.add_argument("--path", required=True)
@@ -203,6 +256,9 @@ def main() -> None:
     if args.command == "download":
         parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
         download_file(svc, parent, args.name, Path(args.dest), args.optional)
+    elif args.command == "download-prefix":
+        parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
+        download_prefix(svc, parent, args.prefix, Path(args.dest_dir), args.optional)
     elif args.command == "upload":
         parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
         upload_file(svc, parent, Path(args.path), args.name)

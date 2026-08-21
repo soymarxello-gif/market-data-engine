@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from scripts.gdrive_sync import prune_revisions
+from scripts import gdrive_sync
+from scripts.gdrive_sync import download_prefix, prune_revisions
 
 
 class _Request:
@@ -75,3 +76,48 @@ def test_prune_revisions_rejects_zero_retention():
         assert "at least 1" in str(exc)
     else:
         raise AssertionError("Expected ValueError")
+
+
+class _Files:
+    def list(self, **_kwargs):
+        return _Request(
+            {
+                "files": [
+                    {"id": "b", "name": "us_market_5y.db.zip.part001"},
+                    {"id": "x", "name": "unrelated.txt"},
+                    {"id": "a", "name": "us_market_5y.db.zip.part000"},
+                ]
+            }
+        )
+
+
+class _FilesDrive:
+    def files(self):
+        return _Files()
+
+
+def test_download_prefix_orders_only_matching_parts(tmp_path, monkeypatch):
+    downloaded = []
+
+    def fake_download(_svc, _parent, name, destination, optional):
+        downloaded.append((name, destination.name, optional))
+        return True
+
+    monkeypatch.setattr(gdrive_sync, "download_file", fake_download)
+
+    outputs = download_prefix(
+        _FilesDrive(),
+        "folder",
+        "us_market_5y.db.zip.part",
+        tmp_path,
+        optional=False,
+    )
+
+    assert [path.name for path in outputs] == [
+        "us_market_5y.db.zip.part000",
+        "us_market_5y.db.zip.part001",
+    ]
+    assert [item[0] for item in downloaded] == [
+        "us_market_5y.db.zip.part000",
+        "us_market_5y.db.zip.part001",
+    ]

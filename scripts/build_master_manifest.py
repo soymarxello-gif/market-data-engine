@@ -4,12 +4,13 @@ import argparse
 import hashlib
 import json
 import os
+import glob
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def sha256(path: Path) -> str:
@@ -20,7 +21,12 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def build_manifest(db_path: Path, validation_path: Path | None = None) -> dict:
+def build_manifest(
+    db_path: Path,
+    validation_path: Path | None = None,
+    archive_path: Path | None = None,
+    archive_parts: list[Path] | None = None,
+) -> dict:
     validation: dict = {}
     if validation_path and validation_path.exists():
         validation = json.loads(validation_path.read_text(encoding="utf-8"))
@@ -61,6 +67,22 @@ def build_manifest(db_path: Path, validation_path: Path | None = None) -> dict:
             "validation_errors": validation.get("errors", []),
             "validation_warnings": validation.get("warnings", []),
         }
+        if archive_path:
+            payload.update(
+                archive_file=archive_path.name,
+                archive_size_bytes=archive_path.stat().st_size,
+                archive_sha256=sha256(archive_path),
+                archive_format="ZIP_DEFLATED",
+            )
+        if archive_parts:
+            payload["archive_parts"] = [
+                {
+                    "file": part.name,
+                    "size_bytes": part.stat().st_size,
+                    "sha256": sha256(part),
+                }
+                for part in sorted(archive_parts)
+            ]
     return payload
 
 
@@ -68,6 +90,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", required=True)
     parser.add_argument("--validation-json")
+    parser.add_argument("--archive")
+    parser.add_argument("--archive-parts-glob")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     output = Path(args.out)
@@ -75,6 +99,10 @@ def main() -> None:
     payload = build_manifest(
         Path(args.db),
         Path(args.validation_json) if args.validation_json else None,
+        Path(args.archive) if args.archive else None,
+        [Path(path) for path in glob.glob(args.archive_parts_glob)]
+        if args.archive_parts_glob
+        else None,
     )
     output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(json.dumps(payload, indent=2))
