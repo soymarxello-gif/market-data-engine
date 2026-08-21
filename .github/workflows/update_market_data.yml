@@ -43,6 +43,17 @@ jobs:
           print("service account json ok")
           PY
 
+      - name: Reclaim Drive revision storage
+        run: |
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
+            prune-revisions \
+            --remote-subfolder master \
+            --name us_market_5y.db \
+            --keep 1 \
+            --optional
+
       - name: Download current master DB if present
         run: |
           python scripts/gdrive_sync.py \
@@ -105,17 +116,6 @@ jobs:
             --validation-json reports/master_validation.json \
             --out reports/master_manifest.json
 
-      - name: Export sector databases
-        run: |
-          python scripts/export_sector_dbs.py --db data/us_market_5y.db --out sector_exports
-
-      - name: Prepare local backup
-        run: |
-          mkdir -p backups
-          # Drive retains file revisions, so a stable name provides versioned
-          # recovery without requiring storage quota for a new service-account file.
-          zip -1 "backups/us_market_5y_latest.db.zip" data/us_market_5y.db
-
       - name: Upload master DB
         run: |
           python scripts/gdrive_sync.py \
@@ -126,21 +126,9 @@ jobs:
             --path data/us_market_5y.db \
             --name us_market_5y.db
 
-      - name: Upload sector ZIPs and manifests
+      - name: Upload operational log
         run: |
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder sectors --pattern "sector_exports/*.db.zip"
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder manifests --pattern "sector_exports/sector_manifest.*"
           python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
-
-      - name: Upload versioned backup
-        run: |
-          python scripts/gdrive_sync.py \
-            --credentials service-account.json \
-            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
-            upload \
-            --remote-subfolder backups \
-            --path backups/us_market_5y_latest.db.zip \
-            --name us_market_5y_latest.db.zip
 
       - name: Publish master manifest last
         run: |
@@ -151,6 +139,16 @@ jobs:
             --remote-subfolder manifests \
             --path reports/master_manifest.json \
             --name master_manifest.json
+
+      - name: Keep only the active master revision
+        run: |
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
+            prune-revisions \
+            --remote-subfolder master \
+            --name us_market_5y.db \
+            --keep 1
 
       - name: Remove temporary credentials
         if: always()

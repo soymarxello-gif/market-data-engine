@@ -115,6 +115,16 @@ interpretarse como recomendacion operativa.
 
 ## Uso en Windows con Google Drive
 
+La publicacion diaria conserva en Drive solo la base maestra activa, su
+manifiesto y el log operativo. Las revisiones antiguas del archivo SQLite se
+eliminan despues de una publicacion valida para evitar que cada actualizacion
+consuma nuevamente mas de 1 GB de cuota. Los ZIP sectoriales se generan solo
+cuando se necesitan para distribucion y los respaldos historicos se conservan
+localmente, no en Drive.
+
+La base maestra ya contiene los 20 sectores canonicos, por lo que los 20 ZIP
+sectoriales no son necesarios para Analista ni para consultas normales.
+
 Desde PowerShell, ejecuta Git y los scripts en la carpeta del repo, no en la carpeta de la DB:
 
 ```powershell

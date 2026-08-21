@@ -4,15 +4,13 @@ import argparse
 import os
 from pathlib import Path
 
-from google.oauth2 import service_account
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
-
-
 SCOPES = ["https://www.googleapis.com/auth/drive"]
 
 
 def service(json_path: str):
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+
     creds = service_account.Credentials.from_service_account_file(json_path, scopes=SCOPES)
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
@@ -67,6 +65,8 @@ def subfolder_id(svc, root_id: str, subfolder: str) -> str:
 
 
 def download_file(svc, parent_id: str, name: str, dest: Path, optional: bool) -> bool:
+    from googleapiclient.http import MediaIoBaseDownload
+
     item = find_child(svc, parent_id, name)
     if not item:
         if optional:
@@ -84,23 +84,31 @@ def download_file(svc, parent_id: str, name: str, dest: Path, optional: bool) ->
     return True
 
 
-def upload_file(svc, parent_id: str, path: Path, name: str | None = None) -> None:
+def upload_file(svc, parent_id: str, path: Path, name: str | None = None) -> str:
+    from googleapiclient.http import MediaFileUpload
+
     if not path.is_file():
         raise FileNotFoundError(path)
     remote_name = name or path.name
     media = MediaFileUpload(str(path), resumable=True)
     existing = find_child(svc, parent_id, remote_name)
     if existing:
-        svc.files().update(fileId=existing["id"], media_body=media, fields="id", supportsAllDrives=True).execute()
+        updated = svc.files().update(
+            fileId=existing["id"],
+            media_body=media,
+            fields="id",
+            supportsAllDrives=True,
+        ).execute()
         print(f"updated {remote_name}")
-        return
-    svc.files().create(
+        return updated["id"]
+    created = svc.files().create(
         body={"name": remote_name, "parents": [parent_id]},
         media_body=media,
         fields="id",
         supportsAllDrives=True,
     ).execute()
     print(f"uploaded {remote_name}")
+    return created["id"]
 
 
 def upload_glob(svc, parent_id: str, pattern: str) -> None:
@@ -109,6 +117,57 @@ def upload_glob(svc, parent_id: str, pattern: str) -> None:
         raise FileNotFoundError(f"no files matched {pattern}")
     for path in paths:
         upload_file(svc, parent_id, path)
+
+
+def list_revisions(svc, file_id: str) -> list[dict]:
+    revisions: list[dict] = []
+    page_token: str | None = None
+    while True:
+        response = (
+            svc.revisions()
+            .list(
+                fileId=file_id,
+                pageSize=1000,
+                pageToken=page_token,
+                fields="nextPageToken,revisions(id,modifiedTime,keepForever,size)",
+            )
+            .execute()
+        )
+        revisions.extend(response.get("revisions", []))
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            return revisions
+
+
+def prune_revisions(svc, file_id: str, keep: int = 1) -> dict:
+    if keep < 1:
+        raise ValueError("keep must be at least 1 so the current revision is preserved")
+    revisions = sorted(
+        list_revisions(svc, file_id),
+        key=lambda item: (item.get("modifiedTime", ""), item.get("id", "")),
+        reverse=True,
+    )
+    protected_ids = {item["id"] for item in revisions[:keep]}
+    protected_ids.update(item["id"] for item in revisions if item.get("keepForever"))
+    deleted = []
+    for revision in revisions:
+        revision_id = revision["id"]
+        if revision_id in protected_ids:
+            continue
+        svc.revisions().delete(fileId=file_id, revisionId=revision_id).execute()
+        deleted.append(revision_id)
+    result = {
+        "file_id": file_id,
+        "revisions_found": len(revisions),
+        "revisions_deleted": len(deleted),
+        "revisions_preserved": len(revisions) - len(deleted),
+    }
+    print(
+        "pruned revisions "
+        f"found={result['revisions_found']} deleted={result['revisions_deleted']} "
+        f"preserved={result['revisions_preserved']}"
+    )
+    return result
 
 
 def main() -> None:
@@ -132,6 +191,12 @@ def main() -> None:
     upload_many.add_argument("--remote-subfolder", required=True)
     upload_many.add_argument("--pattern", required=True)
 
+    prune = sub.add_parser("prune-revisions")
+    prune.add_argument("--remote-subfolder", required=True)
+    prune.add_argument("--name", required=True)
+    prune.add_argument("--keep", type=int, default=1)
+    prune.add_argument("--optional", action="store_true")
+
     args = parser.parse_args()
     svc = service(args.credentials)
 
@@ -144,6 +209,15 @@ def main() -> None:
     elif args.command == "upload-glob":
         parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
         upload_glob(svc, parent, args.pattern)
+    elif args.command == "prune-revisions":
+        parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
+        item = find_child(svc, parent, args.name)
+        if not item:
+            if args.optional:
+                print(f"optional file not found: {args.name}")
+                return
+            raise FileNotFoundError(args.name)
+        prune_revisions(svc, item["id"], keep=args.keep)
 
 
 if __name__ == "__main__":
