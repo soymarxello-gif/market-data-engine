@@ -136,18 +136,19 @@ sectoriales no son necesarios para Analista ni para consultas normales.
 Desde PowerShell, ejecuta Git y los scripts en la carpeta del repo, no en la carpeta de la DB:
 
 ```powershell
-cd "G:\Mi unidad\MarketData\market-data-engine"
+cd "C:\Users\El otro Yo\Projects\ChatGPT\market-data-engine"
 git pull origin main
 ```
 
 Define la ruta de la base en la misma sesion de PowerShell:
 
 ```powershell
-$db = "G:\Mi unidad\MarketData\us_market_5y\master\us_market_5y.db"
-Test-Path $db
+$manifest = "G:\Mi unidad\MarketData\us_market_5y\manifests\master_manifest.json"
+Test-Path $manifest
 ```
 
-`Test-Path` debe devolver `True`. Si devuelve `False`, revisa la ruta o espera a que Google Drive sincronice la base.
+`Test-Path` debe devolver `True`. Analista reconstruye y valida una copia SQLite
+local desde las partes comprimidas; no consulta el archivo remoto directamente.
 
 Consulta resumen, rotacion y candidatos:
 

@@ -97,12 +97,15 @@ def validate(
     min_history_coverage: float = 0.98,
     min_latest_coverage: float = 0.95,
     indicator_retention_days: int | None = None,
+    as_of_date: date | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
+    reference_date = as_of_date or date.today()
     errors: list[str] = []
     warnings: list[str] = []
     report: dict[str, Any] = {
         "db_path": str(db_path),
         "size_bytes": db_path.stat().st_size,
+        "as_of_date": reference_date.isoformat(),
         "errors": errors,
         "warnings": warnings,
     }
@@ -177,11 +180,11 @@ def validate(
 
         last_dt = parse_iso_date(last_bar_date)
         if last_dt:
-            stale_days = (date.today() - last_dt).days
+            stale_days = (reference_date - last_dt).days
             report["date_range"]["stale_calendar_days"] = stale_days
             if stale_days > max_stale_days:
                 errors.append(f"Last bar date is stale: {last_bar_date} ({stale_days} calendar days old)")
-            cutoff = (date.today() - timedelta(days=max_stale_days)).isoformat()
+            cutoff = (reference_date - timedelta(days=max_stale_days)).isoformat()
             latest_assets = scalar(
                 conn,
                 """
@@ -354,6 +357,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-latest-coverage", type=float, default=0.95)
     parser.add_argument("--indicator-retention-days", type=int)
     parser.add_argument(
+        "--as-of-date",
+        help="Reference date in YYYY-MM-DD format. Defaults to today's date.",
+    )
+    parser.add_argument(
         "--sample-tickers",
         default="AAPL,MSFT,NVDA,META,GOOGL,TSLA",
         help="Comma-separated tickers to print latest bars/indicators for if present.",
@@ -368,6 +375,10 @@ def main() -> None:
         print(json.dumps({"status": "error", "error": f"DB not found: {db_path}"}, indent=2))
         sys.exit(2)
     sample_tickers = [ticker.strip().upper() for ticker in args.sample_tickers.split(",") if ticker.strip()]
+    as_of_date = parse_iso_date(args.as_of_date)
+    if args.as_of_date and as_of_date is None:
+        print(json.dumps({"status": "error", "error": "Invalid --as-of-date; expected YYYY-MM-DD"}, indent=2))
+        sys.exit(2)
     report, errors = validate(
         db_path,
         args.max_stale_days,
@@ -375,6 +386,7 @@ def main() -> None:
         args.min_history_coverage,
         args.min_latest_coverage,
         args.indicator_retention_days,
+        as_of_date,
     )
     report["status"] = "error" if errors else "ok"
     print(json.dumps(report, indent=2, default=str))
