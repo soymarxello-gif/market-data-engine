@@ -8,20 +8,18 @@ Carpeta raiz:
 GDRIVE_FOLDER_ID=1MpRkfmlGMKPv3kkPWhmbg4AL5CMA8_wC
 ```
 
-Estructura validada:
+Estructura operativa mínima:
 
 ```text
 us_market_5y/
-  engine/
-  master/
-  sectors/
+  master/us_market_5y.db.zip.partNNN
   manifests/
+    master_manifest.json
   logs/
-  backups/
 ```
 
-Nota: `master/` esta vacia. La primera ejecucion reconstruira `us_market_5y.db`
-desde cero usando TradingView Screener, Yahoo Chart y fallback Stooq.
+El código vive exclusivamente en GitHub. Drive no almacena copias del motor,
+bases sectoriales ni respaldos históricos; estos últimos se conservan localmente.
 
 ## Archivos para copiar al repo GitHub
 
@@ -78,23 +76,23 @@ Actions > Update market data > Run workflow
 La primera ejecucion puede tardar bastante porque reconstruye 5 anios para todo
 el universo. Las ejecuciones siguientes descargan la DB desde Drive, refrescan
 el ultimo tramo historico, recalculan el solapamiento necesario de indicadores,
-validan cobertura y frescura, exportan sectores y suben todo de nuevo a Drive.
+validan cobertura y frescura y publican el master compacto de forma atómica.
 Si aparece un split nuevo se fuerza el refresco historico y de indicadores.
 
-La publicacion se detiene si falla integridad, calidad o cobertura. Antes de
-reemplazar el master se sube un ZIP versionado a `backups/`.
+La publicacion se detiene si falla integridad, calidad o cobertura. El master
+anterior permanece disponible hasta que el nuevo manifiesto se publica al final.
 
 ## Horario
 
-El workflow corre de lunes a viernes a:
+El workflow usa el calendario oficial XNYS y corre una hora después del cierre:
 
 ```text
-22:30 UTC
+17:00 America/New_York en sesiones regulares
 ```
 
-Esto equivale aproximadamente a tarde/noche en Chile y da margen posterior al
-cierre regular de Estados Unidos. Si se requiere ajustar por horario de verano,
-editar el cron en `.github/workflows/update_market_data.yml`.
+Sondeos horarios cubren EST, EDT y cierres anticipados. Solo la comprobación que
+cae dentro de la ventana válida continúa; feriados y el resto terminan sin
+descargar ni publicar la base. `workflow_dispatch` continúa disponible.
 
 ## Limitaciones conocidas
 

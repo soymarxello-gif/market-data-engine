@@ -45,7 +45,15 @@ def test_distribution_keeps_bars_and_prunes_only_old_indicators(tmp_path) -> Non
         assert conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0] == 240
     assert result["indicator_rows_removed"] == 59
 
-    report, errors = validate(output, 7, [], 0.98, 0.95, indicator_retention_days=180)
+    report, errors = validate(
+        output,
+        7,
+        [],
+        0.98,
+        0.95,
+        indicator_retention_days=180,
+        as_of_date=end,
+    )
     assert not errors
     assert report["indicator_retention"]["mode"] == "BOUNDED_RECENT_HISTORY"
 
