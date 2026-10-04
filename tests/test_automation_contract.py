@@ -26,3 +26,7 @@ def test_workflow_publishes_manifest_only_after_validated_snapshot() -> None:
     assert "Build master manifest" in workflow
     assert "master_manifest.json" in workflow
     assert "set -o pipefail" in workflow
+    assert "Prune superseded Drive revisions" in workflow
+    assert "Prune superseded manifest revisions" in workflow
+    assert workflow.count("prune-revisions") >= 3
+    assert workflow.count("--keep 2") >= 3
