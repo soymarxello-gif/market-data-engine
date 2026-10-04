@@ -175,6 +175,7 @@ jobs:
           python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
 
       - name: Prune superseded Drive revisions
+        continue-on-error: true
         run: |
           for path in master_publish/us_market_5y.db.zip.part*; do
             python scripts/gdrive_sync.py \
@@ -206,6 +207,7 @@ jobs:
             --name master_manifest.json
 
       - name: Prune superseded manifest revisions
+        continue-on-error: true
         run: |
           python scripts/gdrive_sync.py \
             --credentials service-account.json \

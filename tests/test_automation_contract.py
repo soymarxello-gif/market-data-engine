@@ -30,3 +30,4 @@ def test_workflow_publishes_manifest_only_after_validated_snapshot() -> None:
     assert "Prune superseded manifest revisions" in workflow
     assert workflow.count("prune-revisions") >= 3
     assert workflow.count("--keep 2") >= 3
+    assert workflow.count("continue-on-error: true") >= 2
