@@ -41,6 +41,26 @@ def has_new_split(db: Path) -> bool:
     return bool(row)
 
 
+def reference_assets_needing_history(db: Path, minimum_rows: int = 300) -> list[str]:
+    if not has_table(db, "reference_instruments"):
+        return []
+    with closing(sqlite3.connect(db)) as conn:
+        rows = conn.execute(
+            """
+            SELECT r.symbol
+            FROM reference_instruments r
+            LEFT JOIN daily_bars b ON b.ticker=r.symbol
+            WHERE r.is_active=1
+              AND r.reference_type IN ('SECTOR_ETF','INDUSTRY_ETF')
+            GROUP BY r.symbol
+            HAVING COUNT(DISTINCT b.date) < ?
+            ORDER BY r.symbol
+            """,
+            (minimum_rows,),
+        ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def summarize(db: Path) -> dict:
     with closing(sqlite3.connect(db)) as conn:
         return {
@@ -76,6 +96,16 @@ def main() -> None:
         run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
         with connect(db) as conn:
             seed_reference_assets(conn)
+        missing_reference_history = reference_assets_needing_history(db)
+        if missing_reference_history:
+            run(
+                [
+                    py, *cli, "backfill-history", "--db", str(db),
+                    "--lookback-years", str(args.full_lookback_years),
+                    "--tickers", ",".join(missing_reference_history),
+                    "--workers", str(args.workers), "--include-existing",
+                ]
+            )
         run(
             [
                 py,
@@ -95,6 +125,16 @@ def main() -> None:
         run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
         with connect(db) as conn:
             seed_reference_assets(conn)
+        missing_reference_history = reference_assets_needing_history(db)
+        if missing_reference_history:
+            run(
+                [
+                    py, *cli, "backfill-history", "--db", str(db),
+                    "--lookback-years", str(args.full_lookback_years),
+                    "--tickers", ",".join(missing_reference_history),
+                    "--workers", str(args.workers), "--include-existing",
+                ]
+            )
         run(
             [
                 py,
