@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def sha256(path: Path) -> str:
@@ -38,7 +38,11 @@ def build_manifest(
         latest_indicator = scalar("SELECT MAX(date) FROM daily_indicators")
         active_assets = scalar("SELECT COUNT(*) FROM assets WHERE is_active=1")
         latest_assets = scalar(
-            "SELECT COUNT(DISTINCT ticker) FROM daily_indicators WHERE date=(SELECT MAX(date) FROM daily_indicators)"
+            """SELECT COUNT(DISTINCT i.ticker)
+               FROM daily_indicators i
+               JOIN assets a ON a.ticker=i.ticker
+               WHERE a.is_active=1
+                 AND i.date=(SELECT MAX(date) FROM daily_indicators)"""
         )
         payload = {
             "schema_version": SCHEMA_VERSION,
@@ -69,6 +73,29 @@ def build_manifest(
             "validation_errors": validation.get("errors", []),
             "validation_warnings": validation.get("warnings", []),
         }
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "reference_instruments" in tables:
+            payload["reference_instruments"] = scalar("SELECT COUNT(*) FROM reference_instruments WHERE is_active=1")
+            payload["sector_reference_etfs"] = scalar(
+                "SELECT COUNT(*) FROM reference_instruments WHERE is_active=1 AND reference_type='SECTOR_ETF'"
+            )
+            payload["industry_reference_etfs"] = scalar(
+                "SELECT COUNT(*) FROM reference_instruments WHERE is_active=1 AND reference_type='INDUSTRY_ETF'"
+            )
+        if "webull_option_metrics" in tables:
+            payload["webull_option_metric_rows"] = scalar("SELECT COUNT(*) FROM webull_option_metrics")
+            payload["webull_option_latest_date"] = scalar("SELECT MAX(as_of_date) FROM webull_option_metrics")
+        if "webull_futures_snapshots" in tables:
+            payload["webull_futures_snapshots"] = scalar("SELECT COUNT(*) FROM webull_futures_snapshots")
+        if "provider_health" in tables:
+            health = conn.execute(
+                "SELECT checked_at,status,mode,environment,successful_symbols,failed_symbols,message "
+                "FROM provider_health WHERE provider='WEBULL_OPENAPI'"
+            ).fetchone()
+            payload["webull_provider_health"] = dict(zip(
+                ("checked_at","status","mode","environment","successful_symbols","failed_symbols","message"),
+                health,
+            )) if health else None
         if archive_path:
             payload.update(
                 archive_file=archive_path.name,

@@ -156,7 +156,28 @@ Consulta resumen, rotacion y candidatos:
 python scripts\query_market_db.py --db $db --mode summary
 python scripts\query_market_db.py --db $db --mode sectors --limit 20
 python scripts\query_market_db.py --db $db --mode candidates --limit 50
+python scripts\query_market_db.py --db $db --mode references --limit 50
+python scripts\query_market_db.py --db $db --mode webull-options --tickers XLK,SOXX,XLI
+python scripts\query_market_db.py --db $db --mode webull-futures
 ```
+
+## Contexto Webull compartido
+
+La distribución incluye un universo acotado de 11 ETF sectoriales, 14 ETF
+industriales y `MESmain` como referencia de futuros. Yahoo continúa siendo la
+fuente primaria de precios diarios. Webull OpenAPI aporta únicamente contexto de
+opciones y futuros, en modo de solo lectura y con trazabilidad de retraso/estado.
+
+Tablas públicas para otras aplicaciones:
+
+- `reference_instruments`: catálogo estable de referencias.
+- `webull_option_metrics`: agregados diarios, con retención máxima de 180 días.
+- `webull_futures_snapshots`: último snapshot disponible.
+- `provider_health`: frescura, entorno y fallos de la fuente.
+
+No se almacenan claves, cadenas completas históricas ni funciones de envío de
+órdenes. Las credenciales se inyectan mediante `WEBULL_APP_KEY` y
+`WEBULL_APP_SECRET`; en GitHub deben existir sólo como Secrets.
 
 Exporta candidatos a CSV:
 

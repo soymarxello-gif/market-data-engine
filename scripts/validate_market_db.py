@@ -22,6 +22,10 @@ REQUIRED_TABLES = {
     "corporate_actions": {"ticker", "action_date", "action_type", "source"},
     "universe_runs": {"run_id", "as_of_date", "source", "is_complete"},
     "universe_snapshots": {"run_id", "ticker", "as_of_date", "market_cap", "source"},
+    "reference_instruments": {"symbol", "reference_type", "canonical_sector", "industry_group", "options_enabled"},
+    "webull_option_metrics": {"underlying_symbol", "as_of_date", "put_call_oi_ratio", "data_status", "source"},
+    "webull_futures_snapshots": {"symbol", "quote_time", "price", "data_status", "source"},
+    "provider_health": {"provider", "checked_at", "status", "mode"},
 }
 
 OPTIONAL_TABLES = {
@@ -158,6 +162,11 @@ def validate(
             "sectors": scalar(conn, "SELECT COUNT(DISTINCT sector) FROM assets WHERE sector IS NOT NULL"),
             "universe_runs": scalar(conn, "SELECT COUNT(*) FROM universe_runs"),
             "corporate_actions": scalar(conn, "SELECT COUNT(*) FROM corporate_actions"),
+            "reference_instruments": scalar(conn, "SELECT COUNT(*) FROM reference_instruments WHERE is_active=1"),
+            "sector_reference_etfs": scalar(conn, "SELECT COUNT(*) FROM reference_instruments WHERE is_active=1 AND reference_type='SECTOR_ETF'"),
+            "industry_reference_etfs": scalar(conn, "SELECT COUNT(*) FROM reference_instruments WHERE is_active=1 AND reference_type='INDUSTRY_ETF'"),
+            "webull_option_metrics": scalar(conn, "SELECT COUNT(*) FROM webull_option_metrics"),
+            "webull_futures_snapshots": scalar(conn, "SELECT COUNT(*) FROM webull_futures_snapshots"),
         }
         report["counts"] = counts
 
@@ -317,6 +326,22 @@ def validate(
             ),
         }
         report["quality"] = quality
+
+        if counts["sector_reference_etfs"] != 11:
+            errors.append(f"Expected 11 sector reference ETFs, found {counts['sector_reference_etfs']}")
+        if counts["industry_reference_etfs"] < 10:
+            errors.append(f"Industry reference ETF coverage is insufficient: {counts['industry_reference_etfs']}")
+        webull_health = conn.execute(
+            "SELECT checked_at,status,mode,environment,successful_symbols,failed_symbols,message "
+            "FROM provider_health WHERE provider='WEBULL_OPENAPI'"
+        ).fetchone()
+        report["webull_provider_health"] = dict(webull_health) if webull_health else None
+        if not webull_health:
+            warnings.append("Webull provider has not been checked")
+        elif webull_health["mode"] != "READ_ONLY":
+            errors.append("Webull provider mode must be READ_ONLY")
+        elif webull_health["status"] != "PASS":
+            warnings.append(f"Webull provider status is {webull_health['status']}")
 
         if quality["bad_ohlc_rows"]:
             errors.append(f"Bad OHLC/volume rows: {quality['bad_ohlc_rows']}")

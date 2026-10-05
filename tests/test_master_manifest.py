@@ -37,7 +37,9 @@ def test_master_manifest_contains_contract_and_checksum(tmp_path) -> None:
         indicator_retention_days=180,
     )
 
-    assert manifest["schema_version"] == 3
+    assert manifest["schema_version"] == 4
+    assert manifest["sector_reference_etfs"] == 11
+    assert manifest["industry_reference_etfs"] >= 10
     assert manifest["latest_bar_date"] == "2026-08-03"
     assert manifest["latest_coverage"] == 1.0
     assert len(manifest["database_sha256"]) == 64
