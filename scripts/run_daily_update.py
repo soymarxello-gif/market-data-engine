@@ -8,6 +8,9 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
+from market_data_engine.db import connect, init_db
+from market_data_engine.reference_instruments import seed_reference_assets
+
 
 def run(cmd: list[str]) -> None:
     print("+ " + " ".join(cmd), flush=True)
@@ -68,9 +71,11 @@ def main() -> None:
     cli = ["-m", "market_data_engine.cli"]
 
     fresh_build = not has_table(db, "assets")
+    init_db(db)
     if fresh_build:
-        run([py, *cli, "init-db", "--db", str(db)])
         run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
+        with connect(db) as conn:
+            seed_reference_assets(conn)
         run(
             [
                 py,
@@ -88,6 +93,8 @@ def main() -> None:
         )
     else:
         run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
+        with connect(db) as conn:
+            seed_reference_assets(conn)
         run(
             [
                 py,

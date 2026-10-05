@@ -118,6 +118,18 @@ jobs:
           mkdir -p logs
           python scripts/run_daily_update.py --db data/us_market_5y.db --workers 6 2>&1 | tee logs/update.log
 
+      - name: Update read-only Webull derivatives context
+        env:
+          PYTHONPATH: src
+          WEBULL_APP_KEY: ${{ secrets.WEBULL_APP_KEY }}
+          WEBULL_APP_SECRET: ${{ secrets.WEBULL_APP_SECRET }}
+          WEBULL_ENDPOINT: ${{ vars.WEBULL_ENDPOINT || 'api.sandbox.webull.com' }}
+        run: |
+          python scripts/update_webull_context.py \
+            --db data/us_market_5y.db \
+            --retention-days 180 \
+            --report reports/webull_context.json
+
       - name: Validate updated market database
         run: |
           set -o pipefail

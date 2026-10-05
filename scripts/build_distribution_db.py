@@ -35,6 +35,16 @@ def build_distribution_database(
                 "DELETE FROM daily_indicators WHERE date < date(?, ?)",
                 (latest, f"-{indicator_retention_days} days"),
             )
+            webull_removed = 0
+            has_webull = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='webull_option_metrics'"
+            ).fetchone()
+            if has_webull:
+                cursor = conn.execute(
+                    "DELETE FROM webull_option_metrics WHERE as_of_date < date(?, ?)",
+                    (latest, f"-{indicator_retention_days} days"),
+                )
+                webull_removed = max(cursor.rowcount, 0)
             conn.commit()
             after = int(conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0])
             earliest = conn.execute("SELECT MIN(date) FROM daily_indicators").fetchone()[0]
@@ -61,6 +71,7 @@ def build_distribution_database(
         "indicator_rows_before": before,
         "indicator_rows_after": after,
         "indicator_rows_removed": before - after,
+        "webull_option_rows_removed": webull_removed,
         "database_size_bytes": output.stat().st_size,
     }
 

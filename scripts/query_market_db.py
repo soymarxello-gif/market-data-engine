@@ -115,6 +115,38 @@ def sector_rotation(conn: sqlite3.Connection, limit: int) -> list[dict[str, Any]
     return [dict(row) for row in rows]
 
 
+def reference_instruments(conn: sqlite3.Connection, limit: int) -> list[dict[str, Any]]:
+    return [dict(row) for row in conn.execute(
+        """SELECT symbol,name,reference_type,canonical_sector,industry_group,provider,options_enabled,updated_at
+        FROM reference_instruments WHERE is_active=1
+        ORDER BY reference_type,canonical_sector,industry_group,symbol LIMIT ?""",
+        (limit,),
+    ).fetchall()]
+
+
+def webull_options(conn: sqlite3.Connection, limit: int, tickers: list[str]) -> list[dict[str, Any]]:
+    clauses = ["m.as_of_date=(SELECT MAX(as_of_date) FROM webull_option_metrics)"]
+    params: list[Any] = []
+    if tickers:
+        clauses.append(f"m.underlying_symbol IN ({placeholders(tickers)})")
+        params.extend(ticker.upper() for ticker in tickers)
+    params.append(limit)
+    return [dict(row) for row in conn.execute(
+        f"""SELECT m.*,r.reference_type,r.canonical_sector,r.industry_group
+        FROM webull_option_metrics m JOIN reference_instruments r ON r.symbol=m.underlying_symbol
+        WHERE {' AND '.join(clauses)} ORDER BY m.underlying_symbol LIMIT ?""",
+        params,
+    ).fetchall()]
+
+
+def webull_futures(conn: sqlite3.Connection, limit: int) -> list[dict[str, Any]]:
+    return [dict(row) for row in conn.execute(
+        """SELECT f.*,r.name,r.industry_group FROM webull_futures_snapshots f
+        JOIN reference_instruments r ON r.symbol=f.symbol ORDER BY f.symbol LIMIT ?""",
+        (limit,),
+    ).fetchall()]
+
+
 def candidates(
     conn: sqlite3.Connection,
     *,
@@ -254,7 +286,11 @@ def write_csv(rows: list[dict[str, Any]], output_path: Path) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Query an operational market DB for rotation and swing candidates.")
     parser.add_argument("--db", required=True, help="Path to us_market_5y.db or a sector database.")
-    parser.add_argument("--mode", choices=("summary", "sectors", "candidates"), default="candidates")
+    parser.add_argument(
+        "--mode",
+        choices=("summary", "sectors", "candidates", "references", "webull-options", "webull-futures"),
+        default="candidates",
+    )
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--sectors", help="Comma-separated sector names to include.")
     parser.add_argument("--tickers", help="Comma-separated tickers to include.")
@@ -281,6 +317,15 @@ def main() -> None:
         elif args.mode == "sectors":
             rows = sector_rotation(conn, args.limit)
             payload = {"status": "ok", "summary": market_summary(conn), "sectors": rows}
+        elif args.mode == "references":
+            rows = reference_instruments(conn, args.limit)
+            payload = {"status": "ok", "references": rows}
+        elif args.mode == "webull-options":
+            rows = webull_options(conn, args.limit, parse_list(args.tickers))
+            payload = {"status": "ok", "webull_options": rows}
+        elif args.mode == "webull-futures":
+            rows = webull_futures(conn, args.limit)
+            payload = {"status": "ok", "webull_futures": rows}
         else:
             rows = candidates(
                 conn,

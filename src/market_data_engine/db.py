@@ -147,11 +147,84 @@ CREATE TABLE IF NOT EXISTS quality_events (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS reference_instruments (
+    symbol TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    reference_type TEXT NOT NULL CHECK(reference_type IN ('SECTOR_ETF','INDUSTRY_ETF','FUTURES_REFERENCE')),
+    canonical_sector TEXT,
+    industry_group TEXT,
+    provider TEXT NOT NULL DEFAULT 'YAHOO',
+    options_enabled INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS webull_option_metrics (
+    underlying_symbol TEXT NOT NULL REFERENCES reference_instruments(symbol),
+    as_of_date TEXT NOT NULL,
+    quote_time TEXT,
+    delayed_minutes INTEGER,
+    spot REAL,
+    expiration_count INTEGER NOT NULL DEFAULT 0,
+    contract_count INTEGER NOT NULL DEFAULT 0,
+    call_volume REAL,
+    put_volume REAL,
+    put_call_volume_ratio REAL,
+    call_open_interest REAL,
+    put_open_interest REAL,
+    put_call_oi_ratio REAL,
+    near_call_open_interest REAL,
+    near_put_open_interest REAL,
+    near_put_call_oi_ratio REAL,
+    atm_implied_volatility REAL,
+    max_call_oi_strike REAL,
+    max_put_oi_strike REAL,
+    gamma_exposure_proxy REAL,
+    source TEXT NOT NULL DEFAULT 'WEBULL_OPENAPI',
+    data_status TEXT NOT NULL,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (underlying_symbol, as_of_date)
+);
+
+CREATE TABLE IF NOT EXISTS webull_futures_snapshots (
+    symbol TEXT PRIMARY KEY REFERENCES reference_instruments(symbol),
+    quote_time TEXT,
+    price REAL,
+    open REAL,
+    high REAL,
+    low REAL,
+    pre_close REAL,
+    change REAL,
+    change_ratio REAL,
+    volume REAL,
+    open_interest REAL,
+    delayed_minutes INTEGER,
+    source TEXT NOT NULL DEFAULT 'WEBULL_OPENAPI',
+    data_status TEXT NOT NULL,
+    raw_json TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS provider_health (
+    provider TEXT PRIMARY KEY,
+    checked_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    environment TEXT,
+    successful_symbols INTEGER NOT NULL DEFAULT 0,
+    failed_symbols INTEGER NOT NULL DEFAULT 0,
+    message TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_daily_bars_ticker_date ON daily_bars(ticker, date);
 CREATE INDEX IF NOT EXISTS idx_daily_indicators_date ON daily_indicators(date);
 CREATE INDEX IF NOT EXISTS idx_fundamentals_market_cap ON fundamentals_snapshot(as_of_date, market_cap);
 CREATE INDEX IF NOT EXISTS idx_universe_snapshots_date ON universe_snapshots(as_of_date, ticker);
 CREATE INDEX IF NOT EXISTS idx_corporate_actions_ticker_date ON corporate_actions(ticker, action_date);
+CREATE INDEX IF NOT EXISTS idx_webull_option_metrics_date ON webull_option_metrics(as_of_date, underlying_symbol);
 """
 
 
@@ -175,6 +248,9 @@ def connect(db_path: str | Path) -> Iterator[sqlite3.Connection]:
 def init_db(db_path: str | Path) -> None:
     with connect(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        from market_data_engine.reference_instruments import seed_reference_instruments
+
+        seed_reference_instruments(conn)
         _ensure_column(conn, "assets", "data_status", "TEXT DEFAULT 'unknown'")
         _ensure_column(conn, "assets", "universe_source", "TEXT")
         _ensure_column(conn, "assets", "historical_source", "TEXT")
