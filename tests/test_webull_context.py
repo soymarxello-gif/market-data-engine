@@ -8,6 +8,7 @@ import pytest
 from market_data_engine.db import connect, init_db
 from market_data_engine.reference_instruments import seed_reference_assets
 from market_data_engine.webull_context import aggregate_option_metrics, prune_option_metrics, upsert_option_metrics
+from scripts.update_webull_context import chunks
 
 
 def test_reference_universe_is_seeded_and_bounded(tmp_path) -> None:
@@ -57,3 +58,8 @@ def test_option_retention_is_bounded(tmp_path) -> None:
     with sqlite3.connect(db) as conn:
         conn.execute("INSERT INTO webull_option_metrics(underlying_symbol,as_of_date,data_status) VALUES('SPY','2020-01-01','ok')")
         assert prune_option_metrics(conn, 180) == 1
+
+
+def test_webull_snapshot_batches_respect_provider_limit() -> None:
+    batches = list(chunks([str(index) for index in range(45)]))
+    assert [len(batch) for batch in batches] == [20, 20, 5]

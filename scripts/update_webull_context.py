@@ -29,7 +29,7 @@ def payload(response: Any) -> Any:
     return response.json()
 
 
-def chunks(values: list[str], size: int = 50):
+def chunks(values: list[str], size: int = 20):
     for start in range(0, len(values), size):
         yield values[start : start + size]
 
@@ -92,6 +92,14 @@ def main() -> int:
                     strike_price_gte=str(round(spot * 0.85, 2)), strike_price_lte=str(round(spot * 1.15, 2)),
                 )))
                 selected = select_contracts(contracts, as_of=today)
+                selected = sorted(
+                    selected,
+                    key=lambda row: (
+                        str(row.get("expiration_date", "")),
+                        abs(float(row.get("strike_price", 0) or 0) - spot),
+                        str(row.get("option_type", "")),
+                    ),
+                )[:60]
                 snapshots: list[dict[str, Any]] = []
                 for batch in chunks([str(row["symbol"]) for row in selected]):
                     if batch:
@@ -101,7 +109,10 @@ def main() -> int:
                         time.sleep(args.rate_delay_seconds)
                 metric = aggregate_option_metrics(symbol, spot, selected, snapshots, as_of=today)
                 upsert_option_metrics(conn, metric)
-                report["successful_symbols"].append(symbol)
+                if metric["data_status"] == "ok":
+                    report["successful_symbols"].append(symbol)
+                else:
+                    report["failed_symbols"][symbol] = metric["data_status"]
             except Exception as exc:
                 report["failed_symbols"][symbol] = f"{type(exc).__name__}:{exc}"[:300]
             conn.commit()
