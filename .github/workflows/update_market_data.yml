@@ -175,6 +175,14 @@ jobs:
             --min-latest-coverage 0.95 \
             --indicator-retention-days 180 | tee reports/distribution_validation.json
 
+      - name: Build and validate query snapshots
+        run: |
+          python scripts/build_query_snapshots.py \
+            --db distribution/us_market_5y.db \
+            --out-dir snapshots \
+            --report reports/query_exports.json \
+            --max-market-size-bytes 26214400
+
       - name: Prepare compressed master
         run: |
           mkdir -p master_publish
@@ -190,6 +198,7 @@ jobs:
             --archive master_publish/us_market_5y.db.zip \
             --archive-parts-glob "master_publish/us_market_5y.db.zip.part*" \
             --validation-json reports/distribution_validation.json \
+            --query-exports-report reports/query_exports.json \
             --indicator-retention-days 180 \
             --out reports/master_manifest.json
 
@@ -204,6 +213,15 @@ jobs:
             upload-glob \
             --remote-subfolder master \
             --pattern "master_publish/us_market_5y.db.zip.part*"
+
+      - name: Upload query snapshots
+        run: |
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
+            upload-glob \
+            --remote-subfolder snapshots \
+            --pattern "snapshots/*.csv"
 
       - name: Upload operational log
         run: |

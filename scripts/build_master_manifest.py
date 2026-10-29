@@ -6,11 +6,12 @@ import json
 import os
 import glob
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def sha256(path: Path) -> str:
@@ -27,12 +28,13 @@ def build_manifest(
     archive_path: Path | None = None,
     archive_parts: list[Path] | None = None,
     indicator_retention_days: int | None = None,
+    query_exports_report: Path | None = None,
 ) -> dict:
     validation: dict = {}
     if validation_path and validation_path.exists():
         validation = json.loads(validation_path.read_text(encoding="utf-8"))
 
-    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
         scalar = lambda sql: conn.execute(sql).fetchone()[0]
         latest_bar = scalar("SELECT MAX(date) FROM daily_bars")
         latest_indicator = scalar("SELECT MAX(date) FROM daily_indicators")
@@ -45,7 +47,7 @@ def build_manifest(
                  AND i.date=(SELECT MAX(date) FROM daily_indicators)"""
         )
         payload = {
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION if query_exports_report is not None else 4,
             "generated_at": datetime.now(UTC).isoformat(),
             "source_commit": os.environ.get("GITHUB_SHA", "LOCAL"),
             "database_file": db_path.name,
@@ -118,6 +120,11 @@ def build_manifest(
                 indicator_retention_days=indicator_retention_days,
                 historical_indicators_recomputable=True,
             )
+        if query_exports_report:
+            report = json.loads(query_exports_report.read_text(encoding="utf-8"))
+            if report.get("status") != "ok":
+                raise RuntimeError("query export validation did not pass")
+            payload["query_exports"] = report.get("exports", [])
     return payload
 
 
@@ -128,6 +135,7 @@ def main() -> None:
     parser.add_argument("--archive")
     parser.add_argument("--archive-parts-glob")
     parser.add_argument("--indicator-retention-days", type=int)
+    parser.add_argument("--query-exports-report")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     output = Path(args.out)
@@ -140,6 +148,7 @@ def main() -> None:
         if args.archive_parts_glob
         else None,
         args.indicator_retention_days,
+        Path(args.query_exports_report) if args.query_exports_report else None,
     )
     output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(json.dumps(payload, indent=2))

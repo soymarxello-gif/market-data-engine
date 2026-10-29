@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import zipfile
 
@@ -30,14 +31,36 @@ def test_master_manifest_contains_contract_and_checksum(tmp_path) -> None:
     midpoint = len(content) // 2
     part_a.write_bytes(content[:midpoint])
     part_b.write_bytes(content[midpoint:])
+    snapshot = tmp_path / "latest_market_snapshot.csv"
+    snapshot.write_text("ticker,as_of_date\nAAA,2026-08-03\n", encoding="utf-8")
+    query_report = tmp_path / "query_exports.json"
+    query_report.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "exports": [
+                    {
+                        "file": snapshot.name,
+                        "schema_version": 1,
+                        "rows": 1,
+                        "latest_date": "2026-08-03",
+                        "size_bytes": snapshot.stat().st_size,
+                        "sha256": "a" * 64,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     manifest = build_manifest(
         db,
         archive_path=archive,
         archive_parts=[part_a, part_b],
         indicator_retention_days=180,
+        query_exports_report=query_report,
     )
 
-    assert manifest["schema_version"] == 4
+    assert manifest["schema_version"] == 5
     assert manifest["sector_reference_etfs"] == 11
     assert manifest["industry_reference_etfs"] >= 10
     assert manifest["latest_bar_date"] == "2026-08-03"
@@ -53,3 +76,22 @@ def test_master_manifest_contains_contract_and_checksum(tmp_path) -> None:
     assert manifest["distribution_profile"] == "ANALISTA_READ_ONLY_V1"
     assert manifest["indicator_retention_days"] == 180
     assert manifest["historical_indicators_recomputable"] is True
+    assert manifest["query_exports"][0]["file"] == "latest_market_snapshot.csv"
+
+
+def test_manifest_remains_compatible_without_query_exports(tmp_path) -> None:
+    db = tmp_path / "market.db"
+    init_db(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO assets(ticker,name,asset_type,is_active) VALUES('AAA','AAA','stock',0)")
+        conn.execute(
+            "INSERT INTO daily_bars(ticker,date,open,high,low,close,volume) VALUES('AAA','2026-08-03',10,11,9,10,100)"
+        )
+        conn.execute(
+            "INSERT INTO daily_indicators(ticker,date,close,price_basis) VALUES('AAA','2026-08-03',10,'adjusted_close')"
+        )
+    manifest = build_manifest(db)
+    assert manifest["schema_version"] == 4
+    assert "archive_parts" not in manifest
+    assert "query_exports" not in manifest
+    assert manifest["database_file"] == "market.db"

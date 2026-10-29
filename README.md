@@ -1,6 +1,6 @@
 # US Market Data Engine
 
-Base local para construir y actualizar diariamente un universo de acciones comunes y ADRs US-listed con market cap mayor o igual a USD 2.5B, usando 5 años de barras diarias y features tecnicos para swing trading long. La moneda informada se conserva como metadata y no bloquea la descarga.
+Base local para construir y actualizar diariamente un universo de acciones comunes y ADRs US-listed con market cap mayor o igual a USD 2.5B, usando 5 aÃ±os de barras diarias y features tecnicos para swing trading long. La moneda informada se conserva como metadata y no bloquea la descarga.
 
 ## Objetivo
 
@@ -8,7 +8,7 @@ Este modulo separa la base historica cruda de las vistas operativas:
 
 - `assets`: universo limpio de acciones y ADRs.
 - `fundamentals_snapshot`: market cap, sector, industria y fecha/fuente.
-- `daily_bars`: OHLCV diario ajustable a 5 años.
+- `daily_bars`: OHLCV diario ajustable a 5 aÃ±os.
 - `daily_indicators`: RSI, MACD, OBV, ATR, MOM, medias, volumen relativo y retornos.
 - `etl_runs` / `quality_events`: control de ejecuciones y calidad de datos.
 - `universe_runs` / `universe_snapshots`: universo reproducible por fecha.
@@ -21,7 +21,7 @@ fuente no ofrece ajuste verificable, la fila queda marcada como
 
 Los errores OHLCV bloqueantes se registran, pero el lote no se persiste.
 
-La ventana recomendada es 5 años. Para calculos diarios, 3 años alcanza para MACD/RSI/ATR, pero 5 años mejora:
+La ventana recomendada es 5 aÃ±os. Para calculos diarios, 3 aÃ±os alcanza para MACD/RSI/ATR, pero 5 aÃ±os mejora:
 
 - ranking de fuerza relativa 1M/3M/6M/12M;
 - medias largas y regimen de tendencia;
@@ -163,21 +163,21 @@ python scripts\query_market_db.py --db $db --mode webull-futures
 
 ## Contexto Webull compartido
 
-La distribución incluye un universo acotado de 11 ETF sectoriales, 14 ETF
-industriales y `MESmain` como referencia de futuros. Yahoo continúa siendo la
-fuente primaria de precios diarios. Webull OpenAPI aporta únicamente contexto de
+La distribuciÃ³n incluye un universo acotado de 11 ETF sectoriales, 14 ETF
+industriales y `MESmain` como referencia de futuros. Yahoo continÃºa siendo la
+fuente primaria de precios diarios. Webull OpenAPI aporta Ãºnicamente contexto de
 opciones y futuros, en modo de solo lectura y con trazabilidad de retraso/estado.
 
-Tablas públicas para otras aplicaciones:
+Tablas pÃºblicas para otras aplicaciones:
 
-- `reference_instruments`: catálogo estable de referencias.
-- `webull_option_metrics`: agregados diarios, con retención máxima de 180 días.
-- `webull_futures_snapshots`: último snapshot disponible.
+- `reference_instruments`: catÃ¡logo estable de referencias.
+- `webull_option_metrics`: agregados diarios, con retenciÃ³n mÃ¡xima de 180 dÃ­as.
+- `webull_futures_snapshots`: Ãºltimo snapshot disponible.
 - `provider_health`: frescura, entorno y fallos de la fuente.
 
-No se almacenan claves, cadenas completas históricas ni funciones de envío de
-órdenes. Las credenciales se inyectan mediante `WEBULL_APP_KEY` y
-`WEBULL_APP_SECRET`; en GitHub deben existir sólo como Secrets.
+No se almacenan claves, cadenas completas histÃ³ricas ni funciones de envÃ­o de
+Ã³rdenes. Las credenciales se inyectan mediante `WEBULL_APP_KEY` y
+`WEBULL_APP_SECRET`; en GitHub deben existir sÃ³lo como Secrets.
 
 Exporta candidatos a CSV:
 
@@ -244,3 +244,46 @@ La app no deberia leer millones de filas directamente. El motor debe generar tab
 - activos con MACD diario y semanal ascendentes;
 - activos cerca de breakout o pullback sano;
 - alertas de calidad de datos.
+
+## Snapshots consultables desde Drive
+
+Cada publicacion validada deja tres CSV UTF-8 en `snapshots/`. Estos archivos
+permiten consultas recurrentes sin reconstruir el ZIP ni abrir SQLite:
+
+- `latest_market_snapshot.csv`: una fila por activo vigente, incluida aunque no
+  tenga barra o indicadores recientes. Contiene identidad, sector/industria,
+  OHLCV, todos los indicadores diarios, MACD semanal y campos de calidad.
+- `latest_webull_options_snapshot.csv`: una fila por ETF con opciones habilitadas.
+  Si Webull no entrega datos, la fila permanece con `data_status=missing` y el
+  motivo disponible.
+- `latest_webull_futures_snapshot.csv`: la ultima observacion de cada referencia
+  de futuros, actualmente `MESmain`, o una fila explicita de ausencia.
+
+El MACD semanal usa EMA 12/26 y seÃ±al 9 sobre cierres ajustados. Solo incorpora
+semanas XNYS completas; una semana con viernes feriado se considera completa al
+terminar su ultima sesion real. `stale_days` son dias calendario frente a la
+fecha maxima de la base, `is_latest_market_session` indica coincidencia con esa
+fecha y `quality_status` puede ser `OK`, `MISSING_BAR`, `MISSING_INDICATORS` o
+`STALE` o `INVALID_OHLCV`. Una barra incoherente conserva sus valores raw y
+bloquea la publicacion; no se corrige por aproximacion. Los campos numericos vacios se publican como CSV vacio, no como cero.
+Los `quote_time` de Webull se normalizan a timestamp ISO-8601 UTC aunque la API
+los entregue como epoch en segundos o milisegundos.
+
+El manifiesto schema v5 conserva el contrato anterior y agrega `query_exports`.
+Cada elemento declara `file`, `schema_version`, `rows`, `latest_date`,
+`size_bytes` y `sha256`. Un consumidor debe leer el manifiesto al final y validar
+el hash del CSV antes de usarlo.
+
+Ejemplo con Python:
+
+```python
+import pandas as pd
+
+snapshot = pd.read_csv("latest_market_snapshot.csv", parse_dates=["as_of_date"])
+rotation = snapshot.query("quality_status == 'OK'").groupby("sector")["return_21d"].mean()
+```
+
+En Google Sheets o Excel se puede importar `latest_market_snapshot.csv` y filtrar
+por `sector`, `industry`, `rsi_14`, `macd_hist`, `weekly_macd_hist`, `atr_pct_14`
+o `rel_volume_20`. Para Drive API, descargar el archivo indicado en
+`query_exports` y comparar su SHA-256; no se necesita descargar la base historica.

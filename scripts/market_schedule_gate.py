@@ -38,8 +38,17 @@ def evaluate_update_window(now: datetime | None = None, *, manifest: dict | None
         return dict(result, reason="late_recovery_bound_exceeded")
     # No manual bypass: unknown state/open sessions must fail closed, too.
     try:
-        if not isinstance(manifest, dict) or manifest.get("schema_version") != 4:
-            raise ValueError("supported schema_version=4 required")
+        if not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int or manifest["schema_version"] not in (4, 5):
+            raise ValueError("supported schema_version=4 or5 required")
+        if manifest["schema_version"] == 5:
+            exports = manifest.get("query_exports")
+            required = {"latest_market_snapshot.csv", "latest_webull_options_snapshot.csv", "latest_webull_futures_snapshot.csv"}
+            if not isinstance(exports, list) or len(exports) != 3 or {item.get("file") for item in exports if isinstance(item, dict)} != required:
+                raise ValueError("schema5 query exports absent or ambiguous")
+            import re
+            for item in exports:
+                if type(item.get("schema_version")) is not int or item["schema_version"] != 1 or type(item.get("size_bytes")) is not int or item["size_bytes"] <= 0 or type(item.get("rows")) is not int or item["rows"] <= 0 or not re.fullmatch(r"[a-fA-F0-9]{64}", str(item.get("sha256", ""))):
+                    raise ValueError("invalid query export declaration")
         if manifest.get("validation_status") != "ok" or manifest.get("validation_errors") != []:
             raise ValueError("published validation not successful")
         published = []
