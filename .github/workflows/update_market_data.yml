@@ -4,8 +4,9 @@ on:
   workflow_dispatch:
   schedule:
     # Hourly probes cover regular and early closes in both EST and EDT.
-    # Manifest-aware gate admits pending closed sessions +45 through <360 minutes; cron unchanged.
-    - cron: "0 17-22 * * 1-5"
+    # Retry probes cross UTC midnight; the unchanged manifest gate caps +45 through <360 minutes.
+    - cron: "0 17-23 * * 1-5"
+    - cron: "0 0-2 * * 2-6"
 
 concurrency:
   group: market-data-update
@@ -87,6 +88,13 @@ jobs:
           print("service account json ok")
           PY
 
+      - name: Read original publication manifest for rollback
+        run: |
+          python scripts/read_publication_manifest.py \
+            --credentials service-account.json \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
+            --out rollback-input/master_manifest.json
+
       - name: Download compressed master parts if present
         run: |
           python scripts/gdrive_sync.py \
@@ -130,6 +138,23 @@ jobs:
               db.unlink()
           PY
 
+      - name: Verify and stage original publication rollback
+        run: |
+          python scripts/prepare_rollback_snapshot.py \
+            --db data/us_market_5y.db \
+            --manifest rollback-input/master_manifest.json \
+            --parts-dir data/master_parts \
+            --output rollback
+
+      - name: Preserve original publication rollback
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: market-data-rollback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: rollback/
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+
       - name: Update database
         env:
           PYTHONPATH: src
@@ -149,6 +174,14 @@ jobs:
             --db data/us_market_5y.db \
             --retention-days 180 \
             --report reports/webull_context.json
+
+      - name: Backfill only additive stochastic columns
+        env:
+          PYTHONPATH: src
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          python scripts/backfill_stochastic.py --db data/us_market_5y.db 2>&1 | tee logs/stochastic_backfill.log
 
       - name: Validate updated market database
         run: |

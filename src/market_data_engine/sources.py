@@ -193,6 +193,23 @@ def fetch_tradingview_universe(
     return frame
 
 
+def _us_equity_current_session_close(now_utc: datetime) -> tuple[bool, str, str | None]:
+    """Verify today's US close independently of Yahoo's possibly next-day period."""
+    try:
+        import exchange_calendars as xcals
+
+        calendar = xcals.get_calendar("XNYS")
+        market_date = now_utc.astimezone(ZoneInfo("America/New_York")).date()
+        if not calendar.is_session(market_date):
+            return False, "not_an_xnys_session", None
+        closing = calendar.session_close(market_date).to_pydatetime()
+        completed = now_utc >= closing + timedelta(minutes=20)
+        return completed, "closed_after_grace" if completed else "not_closed_or_grace", closing.isoformat()
+    except Exception:
+        # Failure to verify a close must never admit today's row.
+        return False, "calendar_unavailable", None
+
+
 def fetch_yahoo_daily_bars(
     ticker: str,
     *,
@@ -255,7 +272,22 @@ def fetch_yahoo_daily_bars(
     meta = payload.get("meta") or {}
     regular_period = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
     regular_end = regular_period.get("end")
-    if regular_end and not frame.empty:
+    us_equity = (meta.get("instrumentType") in {"EQUITY", "ETF"}
+                 and meta.get("exchangeTimezoneName") == "America/New_York")
+    close_evidence = None
+    if us_equity and not frame.empty:
+        now_utc = datetime.now(UTC)
+        current_ny_date = now_utc.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+        completed, status, closing = _us_equity_current_session_close(now_utc)
+        mask = frame["date"] > current_ny_date
+        if not completed:
+            mask |= frame["date"] == current_ny_date
+        intraday_excluded = bool(mask.any())
+        frame = frame.loc[~mask].reset_index(drop=True)
+        close_evidence = {"current_session_close_policy": "XNYS_PLUS_20_MINUTES",
+                          "current_session_close_status": status,
+                          "official_current_close_utc": closing}
+    elif regular_end and not frame.empty:
         now_utc = datetime.now(UTC)
         current_ny_date = now_utc.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
         if now_utc.timestamp() < float(regular_end) + 20 * 60:
@@ -297,6 +329,8 @@ def fetch_yahoo_daily_bars(
     frame.attrs["corporate_actions"] = actions
     frame.attrs["intraday_bar_excluded"] = intraday_excluded
     frame.attrs["bar_policy"] = "CLOSED_DAILY_ONLY"
+    if close_evidence is not None:
+        frame.attrs.update(close_evidence)
     return frame
 
 
@@ -392,3 +426,4 @@ def _split_ratio_value(event: dict) -> float | None:
         if numerator is not None and denominator not in {None, 0}:
             return numerator / denominator
     return _float_or_none(ratio)
+

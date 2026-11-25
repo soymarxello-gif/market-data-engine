@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS daily_indicators (
     sma_200 REAL,
     ema_20 REAL,
     rsi_14 REAL,
+    stoch_k_14_3_3 REAL,
+    stoch_d_14_3_3 REAL,
     macd_line REAL,
     macd_signal REAL,
     macd_hist REAL,
@@ -255,6 +257,8 @@ def init_db(db_path: str | Path) -> None:
         _ensure_column(conn, "assets", "universe_source", "TEXT")
         _ensure_column(conn, "assets", "historical_source", "TEXT")
         _ensure_column(conn, "assets", "last_bar_date", "TEXT")
+        _ensure_column(conn, "daily_indicators", "stoch_k_14_3_3", "REAL")
+        _ensure_column(conn, "daily_indicators", "stoch_d_14_3_3", "REAL")
         _ensure_column(conn, "daily_indicators", "adjustment_factor", "REAL")
         _ensure_column(conn, "daily_indicators", "price_basis", "TEXT NOT NULL DEFAULT 'adjusted_close'")
 
@@ -263,3 +267,4 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition
     existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in existing:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+

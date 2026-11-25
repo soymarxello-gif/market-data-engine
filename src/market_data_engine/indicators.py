@@ -109,7 +109,13 @@ def compute_indicators(
         ).mean()
         out["macd_hist"] = out["macd_line"] - out["macd_signal"]
         out["atr_pct_14"] = out["atr_14"] / analysis_close.replace(0, np.nan)
+        low_14 = adjusted_ohlc["low"].rolling(14, min_periods=14).min()
+        high_14 = adjusted_ohlc["high"].rolling(14, min_periods=14).max()
+        fast_k = 100.0 * (analysis_close - low_14) / (high_14 - low_14).replace(0, np.nan)
+        out["stoch_k_14_3_3"] = fast_k.rolling(3, min_periods=3).mean()
+        out["stoch_d_14_3_3"] = out["stoch_k_14_3_3"].rolling(3, min_periods=3).mean()
         frames.append(out)
 
     result = pd.concat(frames, ignore_index=True)
     return result.replace({np.inf: np.nan, -np.inf: np.nan})
+
