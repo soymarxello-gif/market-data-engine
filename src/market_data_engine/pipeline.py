@@ -549,6 +549,7 @@ def compute_and_store_indicators(
         "mom_10", "mom_20", "mom_63", "mom_126", "mom_252",
         "rel_volume_20", "range_pct", "close_position_in_range",
         "adjustment_factor", "price_basis",
+        "stoch_k_14_3_3", "stoch_d_14_3_3",
     ]
     records = [tuple(None if pd.isna(v) else v for v in row) for row in indicators[columns].to_numpy()]
 
@@ -778,3 +779,4 @@ def generate_sample(db_path: str | Path) -> dict[str, int]:
         "daily_bars": loaded_bars,
         "daily_indicators": loaded_indicators,
     }
+

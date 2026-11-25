@@ -1,0 +1,10 @@
+{
+  "scope": "Later Yahoo responses, not original Actions-job payloads; frozen/counterfactual cutoff replay only",
+  "frozen_cutoff": "2026-11-25T01:19:00+00:00",
+  "source": "director/yahoo_probe",
+  "sha256": {
+    "yahoo_next_period_CNC.json": "d104f070fa844c9bc39abf95dd6efb3d6754a5068918f080d407dad3dce9a5f6",
+    "yahoo_next_period_GHC.json": "2100af72df235622f17be7e596a80d770178492a2cf80b0527caf4fd9acf60a7",
+    "yahoo_next_period_UNFI.json": "3d2c9b60d70bc0813a02c3cd900655e63efbb7122236acadb43c61c9a4c5364e"
+  }
+}
