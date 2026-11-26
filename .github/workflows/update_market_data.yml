@@ -181,7 +181,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p logs
-          python scripts/backfill_stochastic.py --db data/us_market_5y.db 2>&1 | tee logs/stochastic_backfill.log
+          python scripts/backfill_stochastic.py --db data/us_market_5y.db 2>&1 | tee -a logs/update.log
 
       - name: Validate updated market database
         run: |
@@ -229,6 +229,18 @@ jobs:
       - name: Require target session before any publication
         run: python scripts/verify_publication_target.py --manifest reports/master_manifest.json --target "${{ needs.schedule_gate.outputs.target_session }}"
 
+      - name: Preserve validated candidate manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: market-data-candidate-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/master_manifest.json
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Upload operational log
+        run: |
+          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/update.log"
+
       - name: Upload compressed master parts
         run: |
           python scripts/gdrive_sync.py \
@@ -238,9 +250,15 @@ jobs:
             --remote-subfolder master \
             --pattern "master_publish/us_market_5y.db.zip.part*"
 
-      - name: Upload operational log
+      - name: Publish master manifest last
         run: |
-          python scripts/gdrive_sync.py --credentials service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" upload-glob --remote-subfolder logs --pattern "logs/*.log"
+          python scripts/gdrive_sync.py \
+            --credentials service-account.json \
+            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
+            upload \
+            --remote-subfolder manifests \
+            --path reports/master_manifest.json \
+            --name master_manifest.json
 
       - name: Prune superseded Drive revisions
         continue-on-error: true
@@ -263,16 +281,6 @@ jobs:
             --name update.log \
             --keep 2 \
             --optional
-
-      - name: Publish master manifest last
-        run: |
-          python scripts/gdrive_sync.py \
-            --credentials service-account.json \
-            --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" \
-            upload \
-            --remote-subfolder manifests \
-            --path reports/master_manifest.json \
-            --name master_manifest.json
 
       - name: Prune superseded manifest revisions
         continue-on-error: true
