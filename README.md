@@ -136,7 +136,7 @@ sectoriales no son necesarios para Analista ni para consultas normales.
 Desde PowerShell, ejecuta Git y los scripts en la carpeta del repo, no en la carpeta de la DB:
 
 ```powershell
-cd "C:\Users\El otro Yo\Projects\ChatGPT\market-data-engine"
+cd "C:\ruta\a\tu\proyecto"
 git pull origin main
 ```
 
