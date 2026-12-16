@@ -5,8 +5,11 @@
 Carpeta raiz:
 
 ```text
-GDRIVE_FOLDER_ID=1MpRkfmlGMKPv3kkPWhmbg4AL5CMA8_wC
+GDRIVE_FOLDER_ID=<GDRIVE_FOLDER_ID>
 ```
+
+Nota: `GDRIVE_FOLDER_ID` se configura como secret en GitHub y no debe
+escribirse su valor real en el repositorio.
 
 Estructura operativa mínima:
 
@@ -59,7 +62,7 @@ GDRIVE_SERVICE_ACCOUNT_JSON
 `GDRIVE_FOLDER_ID`:
 
 ```text
-1MpRkfmlGMKPv3kkPWhmbg4AL5CMA8_wC
+<GDRIVE_FOLDER_ID>
 ```
 
 `GDRIVE_SERVICE_ACCOUNT_JSON` debe ser el contenido completo del archivo JSON
