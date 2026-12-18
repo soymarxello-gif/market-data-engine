@@ -16,6 +16,10 @@ Estructura operativa mínima:
 ```text
 us_market_5y/
   master/us_market_5y.db.zip.partNNN
+  snapshots/
+    latest_market_snapshot.csv
+    latest_webull_options_snapshot.csv
+    latest_webull_futures_snapshot.csv
   manifests/
     master_manifest.json
   logs/
@@ -33,6 +37,7 @@ Copiar al repositorio privado:
 scripts/gdrive_sync.py
 scripts/export_sector_dbs.py
 scripts/run_daily_update.py
+scripts/build_query_snapshots.py
 requirements-automation.txt
 ```
 
@@ -82,8 +87,27 @@ el ultimo tramo historico, recalculan el solapamiento necesario de indicadores,
 validan cobertura y frescura y publican el master compacto de forma atómica.
 Si aparece un split nuevo se fuerza el refresco historico y de indicadores.
 
-La publicacion se detiene si falla integridad, calidad o cobertura. El master
-anterior permanece disponible hasta que el nuevo manifiesto se publica al final.
+La publicacion se detiene si falla integridad, calidad, cobertura o cualquiera
+de los snapshots consultables. El manifiesto se publica al final e incluye la
+sección `query_exports` con nombre, checksum y tamaño de cada CSV. Los CSV usan
+nombres estables; durante la subida puede existir una diferencia temporal entre
+los bytes y los hashes del manifiesto anterior. El consumidor debe rechazar esa
+mezcla y reintentar; no se garantiza disponibilidad continua de la generacion
+anterior.
+
+## Snapshots consultables
+
+Además del master comprimido se publican tres CSV con nombres estables en la
+subcarpeta `snapshots/`:
+
+```text
+latest_market_snapshot.csv
+latest_webull_options_snapshot.csv
+latest_webull_futures_snapshot.csv
+```
+
+Se generan con `scripts/build_query_snapshots.py` desde la base de distribucion
+validada y el manifiesto publica sus checksums en `query_exports`.
 
 ## Horario
 
