@@ -231,6 +231,14 @@ jobs:
             --archive master_publish/us_market_5y.db.zip \
             --archive-parts-glob "master_publish/us_market_5y.db.zip.part*" \
             --validation-json reports/distribution_validation.json \
+      - name: Build master manifest
+        run: |
+          python scripts/build_master_manifest.py \
+            --db distribution/us_market_5y.db \
+            --archive master_publish/us_market_5y.db.zip \
+            --archive-parts-glob "master_publish/us_market_5y.db.zip.part*" \
+            --validation-json reports/distribution_validation.json \
+            --query-exports-report reports/query_exports.json \
             --indicator-retention-days 180 \
             --out reports/master_manifest.json
 
