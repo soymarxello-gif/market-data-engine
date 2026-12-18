@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import zipfile
+
+import pytest
 
 from market_data_engine.db import init_db
 from scripts.build_master_manifest import build_manifest
@@ -37,7 +40,8 @@ def test_master_manifest_contains_contract_and_checksum(tmp_path) -> None:
         indicator_retention_days=180,
     )
 
-    assert manifest["schema_version"] == 4
+    assert manifest["schema_version"] == 5
+    assert manifest["query_exports"] == []
     assert manifest["sector_reference_etfs"] == 11
     assert manifest["industry_reference_etfs"] >= 10
     assert manifest["latest_bar_date"] == "2026-08-03"
@@ -53,3 +57,56 @@ def test_master_manifest_contains_contract_and_checksum(tmp_path) -> None:
     assert manifest["distribution_profile"] == "ANALISTA_READ_ONLY_V1"
     assert manifest["indicator_retention_days"] == 180
     assert manifest["historical_indicators_recomputable"] is True
+
+
+def test_master_manifest_includes_query_exports_from_report(tmp_path) -> None:
+    db = tmp_path / "market.db"
+    init_db(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO assets(ticker,name,asset_type,is_active) VALUES('AAA','AAA','stock',1)")
+
+    snapshot = tmp_path / "latest_market_snapshot.csv"
+    snapshot.write_text("ticker,as_of_date\nAAA,2026-08-03\n", encoding="utf-8")
+    query_report = tmp_path / "query_exports.json"
+    query_report.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "exports": [
+                    {
+                        "file": snapshot.name,
+                        "schema_version": 1,
+                        "rows": 1,
+                        "latest_date": "2026-08-03",
+                        "size_bytes": snapshot.stat().st_size,
+                        "sha256": "a" * 64,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifest = build_manifest(db, query_exports_report=query_report)
+
+    assert manifest["schema_version"] == 5
+    assert manifest["query_exports"] == [
+        {
+            "file": "latest_market_snapshot.csv",
+            "schema_version": 1,
+            "rows": 1,
+            "latest_date": "2026-08-03",
+            "size_bytes": snapshot.stat().st_size,
+            "sha256": "a" * 64,
+        }
+    ]
+
+
+def test_master_manifest_rejects_failed_query_exports(tmp_path) -> None:
+    db = tmp_path / "market.db"
+    init_db(db)
+    query_report = tmp_path / "query_exports.json"
+    query_report.write_text(json.dumps({"status": "error", "errors": ["boom"]}), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="query export validation did not pass"):
+        build_manifest(db, query_exports_report=query_report)
