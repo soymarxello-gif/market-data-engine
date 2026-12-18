@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def sha256(path: Path) -> str:
@@ -27,10 +27,18 @@ def build_manifest(
     archive_path: Path | None = None,
     archive_parts: list[Path] | None = None,
     indicator_retention_days: int | None = None,
+    query_exports_report: Path | None = None,
 ) -> dict:
     validation: dict = {}
     if validation_path and validation_path.exists():
         validation = json.loads(validation_path.read_text(encoding="utf-8"))
+
+    query_exports: list = []
+    if query_exports_report is not None:
+        report = json.loads(query_exports_report.read_text(encoding="utf-8"))
+        if report.get("status") != "ok":
+            raise RuntimeError("query export validation did not pass")
+        query_exports = report.get("exports", [])
 
     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
         scalar = lambda sql: conn.execute(sql).fetchone()[0]
@@ -72,6 +80,7 @@ def build_manifest(
             "validation_status": validation.get("status", "unknown"),
             "validation_errors": validation.get("errors", []),
             "validation_warnings": validation.get("warnings", []),
+            "query_exports": query_exports,
         }
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "reference_instruments" in tables:
@@ -128,6 +137,7 @@ def main() -> None:
     parser.add_argument("--archive")
     parser.add_argument("--archive-parts-glob")
     parser.add_argument("--indicator-retention-days", type=int)
+    parser.add_argument("--query-exports-report")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     output = Path(args.out)
@@ -140,6 +150,7 @@ def main() -> None:
         if args.archive_parts_glob
         else None,
         args.indicator_retention_days,
+        Path(args.query_exports_report) if args.query_exports_report else None,
     )
     output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(json.dumps(payload, indent=2))
