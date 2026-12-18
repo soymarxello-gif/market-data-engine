@@ -204,6 +204,29 @@ PYTHONPATH=src python -m market_data_engine.cli load-bars --db ./market_data.db 
 PYTHONPATH=src python -m market_data_engine.cli compute-indicators --db ./market_data.db
 ```
 
+## Snapshots consultables
+
+Además del master comprimido, la publicación genera tres CSV consultables con
+nombres estables:
+
+- `latest_market_snapshot.csv`: una fila por activo activo con su última barra
+  diaria, indicadores núcleo, MACD semanal, `quality_status`, `quality_issues`,
+  `stale_days` y `is_latest_market_session`.
+- `latest_webull_options_snapshot.csv`: contexto de opciones Webull para los
+  ETF de referencia con `options_enabled=1`.
+- `latest_webull_futures_snapshot.csv`: último snapshot de futuros de
+  referencia.
+
+Se generan con `scripts/build_query_snapshots.py` desde la base de distribución
+validada. La generación falla si el snapshot de mercado tiene filas con OHLCV
+incoherente o no finito, tickers duplicados, activos activos sin representar, o
+si falta la razón (`notes`) en filas fallidas de opciones/futuros.
+
+El manifiesto maestro publica la sección `query_exports` con `file`,
+`schema_version`, `rows`, `latest_date`, `size_bytes` y `sha256` de cada CSV.
+Los consumidores deben validar el checksum antes de usarlos y usar siempre los
+nombres estables.
+
 ## Formatos CSV esperados
 
 `assets.csv`:
