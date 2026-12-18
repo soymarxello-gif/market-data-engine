@@ -215,7 +215,23 @@ jobs:
             --out-dir snapshots \
             --report reports/query_exports.json \
             --max-market-size-bytes 26214400
-      
+
+      - name: Diagnostico OHLCV temporal
+        if: always()
+        run: |
+          python - <<'PY'
+          import pandas as pd
+          df = pd.read_csv("snapshots/latest_market_snapshot.csv")
+          bad = df[df["quality_status"] == "INVALID_OHLCV"].copy()
+          print("invalid:", len(bad))
+          cols = [c for c in ["ticker","as_of_date","open","high","low","close","volume","quality_issues"] if c in df.columns]
+          print(bad[cols].to_string())
+          print("--- diferencias ---")
+          bad["high_minus_max"] = bad["high"] - bad[["open","close","low"]].max(axis=1)
+          bad["low_below_min"] = bad[["open","close","high"]].min(axis=1) - bad["low"]
+          print(bad[["ticker","as_of_date","high_minus_max","low_below_min"]].to_string())
+          PY
+          
       - name: Prepare compressed master
         run: |
           mkdir -p master_publish
