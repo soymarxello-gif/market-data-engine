@@ -133,3 +133,21 @@ def test_nonfinite_values_are_never_ohlcv_valid():
                         dict(as_of_date='2026-08-07',open=float('inf'),high=11.,low=9.,close=10.,volume=100.),
                         dict(as_of_date='2026-08-07',open=10.,high=11.,low=9.,close=10.,volume=float('nan'))])
     assert _invalid_ohlcv_mask(frame).tolist()==[False,True,True]
+
+
+def test_ohlcv_envelope_within_tolerance_is_valid():
+    from scripts.build_query_snapshots import _invalid_ohlcv_mask
+    # close=100 => tolerance max(0.01, 100*0.001)=0.1; high=100.05 stays within open=100.10
+    frame = pd.DataFrame(
+        [dict(as_of_date="2026-08-07", open=100.10, high=100.05, low=99.90, close=100.00, volume=100.0)]
+    )
+    assert not _invalid_ohlcv_mask(frame).item()
+
+
+def test_ohlcv_envelope_outside_tolerance_is_invalid():
+    from scripts.build_query_snapshots import _invalid_ohlcv_mask
+    # close=100 => tolerance=0.1; high=99.80 is 0.30 below open=100.10, beyond tolerance
+    frame = pd.DataFrame(
+        [dict(as_of_date="2026-08-07", open=100.10, high=99.80, low=99.00, close=100.00, volume=100.0)]
+    )
+    assert _invalid_ohlcv_mask(frame).item()
