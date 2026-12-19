@@ -248,13 +248,18 @@ def _invalid_ohlcv_mask(frame: pd.DataFrame) -> pd.Series:
     dated = frame["as_of_date"].notna()
     prices = frame[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce")
     volume = pd.to_numeric(frame["volume"], errors="coerce")
+    close = prices["close"]
+    envelope_tolerance = close.abs().mul(0.001).clip(lower=0.01)
+    envelope_upper = prices[["open", "close"]].max(axis=1)
+    envelope_lower = prices[["open", "close"]].min(axis=1)
     return dated & (
         ~np.isfinite(prices).all(axis=1)
         | ~np.isfinite(volume)
-        | (prices["high"] < prices[["open", "close", "low"]].max(axis=1))
-        | (prices["low"] > prices[["open", "close", "high"]].min(axis=1))
         | prices.le(0).any(axis=1)
         | volume.lt(0)
+        | prices["low"].gt(prices["high"])
+        | prices["high"].add(envelope_tolerance).lt(envelope_upper)
+        | prices["low"].sub(envelope_tolerance).gt(envelope_lower)
     )
 
 
