@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "Saltar únicamente la ventana horaria de 45-360 min tras el cierre (solo pruebas manuales)"
+        description: "Forzar ejecución manual: ignora la ventana horaria, permite días no bursátiles y reejecuta aunque ya esté publicado (solo pruebas manuales)"
         type: boolean
         required: false
         default: false
@@ -49,12 +49,12 @@ jobs:
           PY
           python scripts/read_publication_manifest.py --credentials gate-service-account.json --folder-id "${{ env.GDRIVE_ROOT_FOLDER_ID }}" --out gate/master_manifest.json
 
-      - name: Enable manual window bypass only for forced dispatch
+      - name: Enable manual force bypass for forced dispatch
         id: gate_args
         if: github.event_name == 'workflow_dispatch' && inputs.force == true
-        run: echo "flag=--ignore-window" >> "$GITHUB_OUTPUT"
+        run: echo "flag=--force" >> "$GITHUB_OUTPUT"
 
-      - name: Check pending official XNYS closed session
+      - name: Evaluate XNYS publication gate
         id: market_window
         run: python scripts/market_schedule_gate.py --manifest gate/master_manifest.json --github-output "$GITHUB_OUTPUT" ${{ steps.gate_args.outputs.flag }}
 

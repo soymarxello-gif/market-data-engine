@@ -31,7 +31,9 @@ def test_cron_and_backfill_publication_order():
     workflow=(ROOT/'.github/workflows/update_market_data.yml').read_text(encoding='utf-8')
     assert re.findall(r'cron:\s*"([^"]+)"',workflow) == ['0 17-23 * * 1-5','0 0-2 * * 2-6']
     assert 'group: market-data-update' in workflow and 'cancel-in-progress: false' in workflow
-    assert '--force' not in workflow
+    assert workflow.count('--force') == 1
+    assert 'echo "flag=--force" >> "$GITHUB_OUTPUT"' in workflow
+    assert '--ignore-window' not in workflow
     positions=[workflow.index('      - name: '+name) for name in [
         'Read original publication manifest for rollback','Download compressed master parts if present',
         'Verify and stage original publication rollback','Preserve original publication rollback',
@@ -72,7 +74,7 @@ def test_two_week_matrices_admit_pending_but_reject_already_published():
     assert results==[(50,25),(50,20)]
 
 
-def test_gate_bounds_dst_early_close_and_manual_ignore_window():
+def test_gate_bounds_dst_early_close_and_manual_force():
     for session in ['2026-10-30','2026-11-23','2026-11-27']:
         close=CALENDAR.session_close(session).to_pydatetime()
         previous=CALENDAR.previous_session(session).date().isoformat()
@@ -81,11 +83,11 @@ def test_gate_bounds_dst_early_close_and_manual_ignore_window():
                                               manifest=publication(previous))
             assert result['should_run'] == (45<=minutes<360)
             forced=gate.evaluate_update_window(close+timedelta(minutes=minutes),
-                                              manifest=publication(previous), ignore_window=True)
+                                              manifest=publication(previous), force=True)
             assert forced['should_run'] is True
     assert CALENDAR.session_close('2026-10-30').hour==20
     assert CALENDAR.session_close('2026-11-23').hour==21
     assert CALENDAR.session_close('2026-11-27').hour==18
     unknown=gate.evaluate_update_window(datetime(2026,11,25,22,tzinfo=timezone.utc),
-                                       manifest=None, ignore_window=True)
+                                       manifest=None, force=True)
     assert not unknown['should_run'] and unknown['reason']=='publication_state_unknown'
