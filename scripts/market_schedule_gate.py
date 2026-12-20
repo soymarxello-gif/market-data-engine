@@ -16,9 +16,9 @@ MAX_BACKLOG_SESSIONS = 20  # Runner refreshes 30 calendar days; larger gaps need
 MAX_BACKLOG_CALENDAR_DAYS = 28  # Conservative margin for runner UTC end date and inclusive boundaries.
 
 
-def evaluate_update_window(now: datetime | None = None, *, manifest: dict | None = None, force: bool = False) -> dict[str, Any]:
+def evaluate_update_window(now: datetime | None = None, *, manifest: dict | None = None, ignore_window: bool = False) -> dict[str, Any]:
     current = now or datetime.now(timezone.utc)
-    result = {"should_run": False, "market_calendar": CALENDAR, "force_requested": force}
+    result = {"should_run": False, "market_calendar": CALENDAR, "force_requested": ignore_window}
     if current.tzinfo is None:
         return dict(result, reason="timezone_required")
     current = current.astimezone(timezone.utc)
@@ -32,11 +32,13 @@ def evaluate_update_window(now: datetime | None = None, *, manifest: dict | None
     close = pd.Timestamp(calendar.session_close(session)).to_pydatetime()
     elapsed = (current-close).total_seconds()/60
     result.update(target_session=local_date.isoformat(), official_close_utc=close.isoformat(), elapsed_minutes_after_close=round(elapsed, 2))
-    if elapsed < MINIMUM_AFTER_CLOSE:
-        return dict(result, reason="before_minimum_delay")
-    if elapsed >= MAXIMUM_AFTER_CLOSE:
-        return dict(result, reason="late_recovery_bound_exceeded")
-    # No manual bypass: unknown state/open sessions must fail closed, too.
+    if not ignore_window:
+        if elapsed < MINIMUM_AFTER_CLOSE:
+            return dict(result, reason="before_minimum_delay")
+        if elapsed >= MAXIMUM_AFTER_CLOSE:
+            return dict(result, reason="late_recovery_bound_exceeded")
+    # A manual dispatch may bypass only the post-close window above. The market
+    # session, publication state, backlog and already-published checks still apply.
     try:
         if not isinstance(manifest, dict) or manifest.get("schema_version") != 4:
             raise ValueError("supported schema_version=4 required")
@@ -72,6 +74,8 @@ def evaluate_update_window(now: datetime | None = None, *, manifest: dict | None
     result.update(latest_bar_date=published[0].isoformat(), latest_indicator_date=published[1].isoformat(), backlog_sessions=backlog)
     if all(value == local_date for value in published):
         return dict(result, reason="already_published")
+    if ignore_window and (elapsed < MINIMUM_AFTER_CLOSE or elapsed >= MAXIMUM_AFTER_CLOSE):
+        return dict(result, should_run=True, reason="forced_manual_dispatch")
     return dict(result, should_run=True, reason="closed_session_pending" if elapsed < 115 else "bounded_late_recovery")
 
 
@@ -84,10 +88,10 @@ def _write_github_output(path: str, result: dict[str, Any]) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Read-only manifest-aware XNYS recovery gate; no manual safety bypass.")
+    parser = argparse.ArgumentParser(description="Read-only manifest-aware XNYS recovery gate; manual dispatch may bypass only the post-close window.")
     parser.add_argument("--now")
     parser.add_argument("--manifest", required=True)
-    parser.add_argument("--force", action="store_true", help="Compatibility flag only; never bypasses safety checks")
+    parser.add_argument("--ignore-window", action="store_true", help="Skip only before_minimum_delay and late_recovery_bound_exceeded; all other safety checks still apply")
     parser.add_argument("--github-output")
     args = parser.parse_args()
     try:
@@ -95,7 +99,7 @@ def main() -> None:
     except (OSError, ValueError):
         manifest = None
     parsed = datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now else None
-    result = evaluate_update_window(parsed, manifest=manifest, force=args.force)
+    result = evaluate_update_window(parsed, manifest=manifest, ignore_window=args.ignore_window)
     if args.github_output: _write_github_output(args.github_output, result)
     print(json.dumps(result, indent=2))
     if result["reason"] in ("publication_state_unknown", "backlog_requires_separate_rebuild", "timezone_required"):
