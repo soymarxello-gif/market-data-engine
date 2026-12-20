@@ -31,7 +31,9 @@ def test_cron_and_backfill_publication_order():
     workflow=(ROOT/'.github/workflows/update_market_data.yml').read_text(encoding='utf-8')
     assert re.findall(r'cron:\s*"([^"]+)"',workflow) == ['0 17-23 * * 1-5','0 0-2 * * 2-6']
     assert 'group: market-data-update' in workflow and 'cancel-in-progress: false' in workflow
-    assert '--force' not in workflow
+    assert workflow.count('--force') == 1
+    assert 'echo "flag=--force" >> "$GITHUB_OUTPUT"' in workflow
+    assert '--ignore-window' not in workflow
     positions=[workflow.index('      - name: '+name) for name in [
         'Read original publication manifest for rollback','Download compressed master parts if present',
         'Verify and stage original publication rollback','Preserve original publication rollback',
