@@ -33,19 +33,19 @@ def test_holiday_and_wrong_hour_are_skipped():
     assert too_early["reason"] == "before_minimum_delay"
 
 
-def test_manual_ignore_window_allows_before_minimum_delay():
-    result = evaluate_update_window(datetime(2026, 7, 6, 20, 0, tzinfo=timezone.utc), manifest=publication("2026-07-02"), ignore_window=True)
+def test_manual_force_allows_before_minimum_delay():
+    result = evaluate_update_window(datetime(2026, 7, 6, 20, 0, tzinfo=timezone.utc), manifest=publication("2026-07-02"), force=True)
     assert result["should_run"] is True
     assert result["reason"] == "forced_manual_dispatch"
 
 
-def test_manual_ignore_window_allows_late_recovery():
-    result = evaluate_update_window(datetime(2026, 7, 7, 2, 0, tzinfo=timezone.utc), manifest=publication("2026-07-02"), ignore_window=True)
+def test_manual_force_allows_late_recovery():
+    result = evaluate_update_window(datetime(2026, 7, 7, 2, 0, tzinfo=timezone.utc), manifest=publication("2026-07-02"), force=True)
     assert result["should_run"] is True
     assert result["reason"] == "forced_manual_dispatch"
 
 
-def test_without_ignore_window_rejects_outside_window():
+def test_without_force_rejects_outside_window():
     too_early = evaluate_update_window(datetime(2026, 7, 6, 20, 0, tzinfo=timezone.utc), manifest=publication("2026-07-02"))
     too_late = evaluate_update_window(datetime(2026, 7, 7, 2, 0, tzinfo=timezone.utc), manifest=publication("2026-07-02"))
     assert too_early["should_run"] is False
@@ -54,19 +54,33 @@ def test_without_ignore_window_rejects_outside_window():
     assert too_late["reason"] == "late_recovery_bound_exceeded"
 
 
-def test_ignore_window_still_requires_xnys_session():
-    result = evaluate_update_window(datetime(2026, 12, 25, 19, 0, tzinfo=timezone.utc), manifest=publication("2026-12-24"), ignore_window=True)
-    assert result["should_run"] is False
-    assert result["reason"] == "not_a_market_session"
+def test_force_allows_weekend_dispatch_targeting_previous_session():
+    result = evaluate_update_window(datetime(2026, 12, 20, 22, 12, tzinfo=timezone.utc), manifest=publication("2026-12-18"), force=True)
+    assert result["should_run"] is True
+    assert result["reason"] == "forced_manual_dispatch"
+    assert result["target_session"] == "2026-12-18"
 
 
-def test_ignore_window_still_requires_publication_state():
-    result = evaluate_update_window(datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), ignore_window=True)
+def test_force_allows_holiday_dispatch_targeting_previous_session():
+    result = evaluate_update_window(datetime(2026, 11, 26, 19, 0, tzinfo=timezone.utc), manifest=publication("2026-11-25"), force=True)
+    assert result["should_run"] is True
+    assert result["reason"] == "forced_manual_dispatch"
+    assert result["target_session"] == "2026-11-25"
+
+
+def test_force_still_requires_publication_state():
+    result = evaluate_update_window(datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), force=True)
     assert result["should_run"] is False
     assert result["reason"] == "publication_state_unknown"
 
 
-def test_ignore_window_still_blocks_if_already_published():
-    result = evaluate_update_window(datetime(2026, 7, 6, 22, 0, tzinfo=timezone.utc), manifest=publication("2026-07-06"), ignore_window=True)
+def test_force_allows_rerun_when_already_published():
+    result = evaluate_update_window(datetime(2026, 7, 6, 22, 0, tzinfo=timezone.utc), manifest=publication("2026-07-06"), force=True)
+    assert result["should_run"] is True
+    assert result["reason"] == "forced_manual_dispatch"
+
+
+def test_without_force_blocks_if_already_published():
+    result = evaluate_update_window(datetime(2026, 7, 6, 22, 0, tzinfo=timezone.utc), manifest=publication("2026-07-06"))
     assert result["should_run"] is False
     assert result["reason"] == "already_published"
