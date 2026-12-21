@@ -167,6 +167,37 @@ python scripts/gdrive_sync.py \
   --optional
 ```
 
+## Recuperación manual tras una publicación parcial
+
+Si una ejecución falla después de subir las partes del master (o los snapshots)
+pero antes de publicar el manifiesto, Drive queda con archivos nuevos y un
+manifiesto viejo. La siguiente ejecución normal aborta en
+`Verify and stage original publication rollback` con:
+
+```text
+ValueError("Restored database does not match the original manifest")
+```
+
+Para re-publicar un estado consistente, lanza manualmente el workflow con los
+dos inputs activados:
+
+```text
+Actions > Update market data > Run workflow
+  force = true
+  recover = true
+```
+
+`force` salta la ventana horaria, los días no bursátiles y la guarda de "ya
+publicado". `recover` permite continuar con la base descargada aunque no
+coincida con el manifiesto publicado: registra un warning, conserva un snapshot
+de recuperación y sigue con la base descargada para volver a publicar las
+partes, los snapshots y el manifiesto.
+
+El `schedule` nunca puede usar `recover`: el bypass solo se habilita en
+`workflow_dispatch`. Con `recover` desactivado, el comportamiento sigue siendo
+estricto y aborta ante cualquier incoherencia entre la base descargada y el
+manifiesto publicado.
+
 ## Snapshots consultables
 
 Además del master comprimido se publican tres CSV con nombres estables en la
