@@ -1,4 +1,4 @@
-"""Verify and preserve the original publication before local update mutations."""
+"""Verify and preserve the original publication (schema 4 or 5) before local update mutations."""
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
@@ -24,9 +24,9 @@ def _prepare_verified_snapshot(database, manifest_path, parts_dir, output):
     database, manifest_path, parts_dir, output = map(Path, (database, manifest_path, parts_dir, output))
     raw = manifest_path.read_bytes()
     manifest = json.loads(raw)
-    if (manifest.get('schema_version') != 4 or manifest.get('validation_status') != 'ok'
+    if (manifest.get('schema_version') not in (4, 5) or manifest.get('validation_status') != 'ok'
             or manifest.get('validation_errors') != []):
-        raise ValueError('Rollback requires a successfully validated schema-four publication')
+        raise ValueError('Rollback requires a successfully validated schema-4 or schema-5 publication')
     expected_db = dict(size_bytes=manifest['database_size_bytes'], sha256=manifest['database_sha256'])
     wal = database.with_name(database.name + '-wal')
     if wal.exists() and wal.stat().st_size:

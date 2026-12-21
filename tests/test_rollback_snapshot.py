@@ -16,7 +16,7 @@ rollback=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rollback)
 
 
-def fixture(folder):
+def fixture(folder, schema_version=4):
     database=folder/'original.db'
     init_db(database)
     with connect(database) as connection:
@@ -36,7 +36,7 @@ def fixture(folder):
         name=f'us_market_5y.db.zip.part{index:03d}'
         (parts_dir/name).write_bytes(content)
         entries.append(dict(file=name,sha256=sha256(content).hexdigest(),size_bytes=len(content)))
-    manifest=dict(schema_version=4,validation_status='ok',validation_errors=[],
+    manifest=dict(schema_version=schema_version,validation_status='ok',validation_errors=[],
         database_file='us_market_5y.db',database_sha256=sha256(database.read_bytes()).hexdigest(),
         database_size_bytes=database.stat().st_size,latest_bar_date='2026-11-20',
         latest_indicator_date='2026-11-20',source_commit='archived-original',
@@ -61,6 +61,25 @@ def test_preserves_verified_zip_manifest_identity_and_no_credentials(tmp_path):
     with zipfile.ZipFile(output/'us_market_5y.db.zip') as stored:
         assert stored.namelist()==['us_market_5y.db']
         assert stored.read('us_market_5y.db')==before
+
+
+def test_accepts_schema_five_publication(tmp_path):
+    database,manifest,parts,output=fixture(tmp_path,schema_version=5)
+    original_manifest=manifest.read_bytes()
+    report=rollback.prepare_snapshot(database,manifest,parts,output)
+    assert report['status']=='verified_original_publication'
+    assert (output/'master_manifest.json').read_bytes()==original_manifest
+    with zipfile.ZipFile(output/'us_market_5y.db.zip') as stored:
+        assert stored.namelist()==['us_market_5y.db']
+        assert stored.read('us_market_5y.db')==database.read_bytes()
+
+
+@pytest.mark.parametrize('schema_version',[3,6])
+def test_rejects_unsupported_schema_version(tmp_path,schema_version):
+    database,manifest,parts,output=fixture(tmp_path,schema_version=schema_version)
+    with pytest.raises(ValueError,match='schema-4 or schema-5'):
+        rollback.prepare_snapshot(database,manifest,parts,output)
+    assert not output.exists()
 
 
 @pytest.mark.parametrize('mutation',['database','part','session','wal'])
