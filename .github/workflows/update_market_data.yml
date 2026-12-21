@@ -237,22 +237,6 @@ jobs:
             --report reports/query_exports.json \
             --max-market-size-bytes 26214400
 
-      - name: Diagnostico OHLCV temporal
-        if: always()
-        run: |
-          python - <<'PY'
-          import pandas as pd
-          df = pd.read_csv("snapshots/latest_market_snapshot.csv")
-          bad = df[df["quality_status"] == "INVALID_OHLCV"].copy()
-          print("invalid:", len(bad))
-          cols = [c for c in ["ticker","as_of_date","open","high","low","close","volume","quality_issues"] if c in df.columns]
-          print(bad[cols].to_string())
-          print("--- diferencias ---")
-          bad["high_minus_max"] = bad["high"] - bad[["open","close","low"]].max(axis=1)
-          bad["low_below_min"] = bad[["open","close","high"]].min(axis=1) - bad["low"]
-          print(bad[["ticker","as_of_date","high_minus_max","low_below_min"]].to_string())
-          PY
-          
       - name: Prepare compressed master
         run: |
           mkdir -p master_publish
@@ -272,37 +256,6 @@ jobs:
             --indicator-retention-days 180 \
             --out reports/master_manifest.json
 
-      - name: Diagnostico cobertura temporal
-        run: |
-          python - <<'PY'
-          import sqlite3
-          c = sqlite3.connect("distribution/us_market_5y.db")
-          q = lambda s: c.execute(s).fetchall()
-          print("barras ultimas fechas:", q("SELECT date, COUNT(*) FROM daily_bars GROUP BY date ORDER BY date DESC LIMIT 5"))
-          print("indicadores ultimas fechas:", q("SELECT date, COUNT(*) FROM daily_indicators GROUP BY date ORDER BY date DESC LIMIT 5"))
-          print("activos:", q("SELECT COUNT(*) FROM assets WHERE is_active=1")[0][0])
-          print("activos con barra en ultima fecha:", q("SELECT COUNT(DISTINCT b.ticker) FROM daily_bars b JOIN assets a ON a.ticker=b.ticker WHERE a.is_active=1 AND b.date=(SELECT MAX(date) FROM daily_bars)")[0][0])
-          print("activos con indicador en ultima fecha:", q("SELECT COUNT(DISTINCT i.ticker) FROM daily_indicators i JOIN assets a ON a.ticker=i.ticker WHERE a.is_active=1 AND i.date=(SELECT MAX(date) FROM daily_indicators)")[0][0])
-          print("--- activos sin indicador en la ultima fecha: ticker, ultima_barra, ultimo_indicador ---")
-          for r in q("""
-            SELECT a.ticker,
-              (SELECT MAX(date) FROM daily_bars b WHERE b.ticker=a.ticker),
-              (SELECT MAX(date) FROM daily_indicators i WHERE i.ticker=a.ticker)
-            FROM assets a
-            WHERE a.is_active=1
-              AND NOT EXISTS (SELECT 1 FROM daily_indicators i
-                              WHERE i.ticker=a.ticker
-                                AND i.date=(SELECT MAX(date) FROM daily_indicators))
-            ORDER BY 2 DESC LIMIT 25"""):
-              print(r)
-          print("--- distribucion por ultima fecha de indicador (top 10) ---")
-          print(q("""
-            SELECT last_ind, COUNT(*) FROM (
-              SELECT a.ticker, (SELECT MAX(date) FROM daily_indicators i WHERE i.ticker=a.ticker) AS last_ind
-              FROM assets a WHERE a.is_active=1
-            ) GROUP BY last_ind ORDER BY last_ind DESC LIMIT 10"""))
-          PY
-      
       - name: Require target session before any publication
         run: python scripts/verify_publication_target.py --manifest reports/master_manifest.json --target "${{ needs.schedule_gate.outputs.target_session }}"
 
