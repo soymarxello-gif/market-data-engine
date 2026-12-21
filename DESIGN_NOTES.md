@@ -9,7 +9,7 @@ Estas son las piezas que conviene tomar como referencia, sin copiar proyectos co
 | ronyka77/Stockpredictor_with_ml | Feature engineering masivo desde OHLCV y fundamentals. | Calcular features tecnicos en lote por ticker y persistirlos para scoring/backtest. |
 | alpha-search/alpha-search | Multiples proveedores, cache local, framework quant extensible. | Interfaz de fuentes plug-in: barras, universo, fundamentals y macro deben ser reemplazables. |
 | wshobson/maverick-mcp | Analisis tecnico local, soporte/resistencia y screening. | Dejar indicadores limpios y agregar luego niveles, estructuras y scoring operacional. |
-| FinanceDatabase / FinanceToolkit | Universo amplio de simbolos y metadata financiera. | Usar como referencia para universo/metadatos, pero filtrar a acciones comunes y ADRs con market cap > USD 2.8B. |
+| FinanceDatabase / FinanceToolkit | Universo amplio de simbolos y metadata financiera. | Usar como referencia para universo/metadatos, pero filtrar a acciones comunes y ADRs con market cap > USD 2.5B. |
 
 ## Decisiones para este motor
 
@@ -31,4 +31,3 @@ Para produccion:
 - Dagster/Prefect o cron simple para post-market.
 - FMP/Polygon/Tiingo/EODHD para market cap, sector e industria.
 - Alpaca/Polygon/Tiingo/EODHD para daily bars.
-
