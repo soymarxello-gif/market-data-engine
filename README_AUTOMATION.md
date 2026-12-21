@@ -62,6 +62,9 @@ Crear:
 ```text
 GDRIVE_FOLDER_ID
 GDRIVE_SERVICE_ACCOUNT_JSON
+GOOGLE_OAUTH_CLIENT_ID
+GOOGLE_OAUTH_CLIENT_SECRET
+GOOGLE_OAUTH_REFRESH_TOKEN
 ```
 
 `GDRIVE_FOLDER_ID`:
@@ -71,7 +74,29 @@ GDRIVE_SERVICE_ACCOUNT_JSON
 ```
 
 `GDRIVE_SERVICE_ACCOUNT_JSON` debe ser el contenido completo del archivo JSON
-descargado desde Google Cloud. No subir ese JSON al repo.
+descargado desde Google Cloud. No subir ese JSON al repo. La cuenta de servicio
+se usa únicamente para lecturas (el gate de horario y la descarga del master).
+
+Los secrets `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` y
+`GOOGLE_OAUTH_REFRESH_TOKEN` corresponden al cliente OAuth 2.0 de un usuario con
+permiso de escritura sobre la carpeta raíz. Se usan para toda escritura/borrado
+en Drive (subir log, partes del master, snapshots, manifiesto y podar
+revisiones). La cuenta de servicio puede actualizar archivos existentes pero no
+crear archivos nuevos en "Mi unidad" cuando se alcanza la cuota
+(`storageQuotaExceeded`); por eso las escrituras van por OAuth de usuario.
+
+## Obtener el refresh token de OAuth
+
+El cliente OAuth debe estar configurado como aplicación de escritorio/web con
+ámbito `https://www.googleapis.com/auth/drive` y tener habilitado publicar como
+"External" (o confiar el cliente si es interno). Para generar el refresh token
+una sola vez:
+
+1. Crear un OAuth 2.0 Client ID en Google Cloud (tipo Desktop/Web).
+2. Obtener `client_id` y `client_secret`.
+3. Usar el flujo de autorización estándar (p. ej. `google_auth_oauthlib`) con
+   `access_type=offline` y `prompt=consent` para obtener `refresh_token`.
+4. Guardar los tres valores como secrets en GitHub.
 
 ## Primera ejecucion
 
@@ -94,6 +119,53 @@ nombres estables; durante la subida puede existir una diferencia temporal entre
 los bytes y los hashes del manifiesto anterior. El consumidor debe rechazar esa
 mezcla y reintentar; no se garantiza disponibilidad continua de la generacion
 anterior.
+
+## Probar el OAuth de escritura localmente
+
+Con las variables de entorno definidas en la sesión:
+
+```bash
+export GOOGLE_OAUTH_CLIENT_ID='...'
+export GOOGLE_OAUTH_CLIENT_SECRET='...'
+export GOOGLE_OAUTH_REFRESH_TOKEN='...'
+```
+
+Subir un archivo de prueba a la carpeta `logs`:
+
+```bash
+echo "oauth write test $(date -u +%FT%TZ)" > /tmp/oauth_write_test.txt
+python scripts/gdrive_sync.py --oauth \
+  --folder-id "$GDRIVE_FOLDER_ID" \
+  upload \
+  --remote-subfolder logs \
+  --path /tmp/oauth_write_test.txt \
+  --name oauth_write_test.txt
+```
+
+Y podar revisiones de un archivo existente (no toca el contenido):
+
+```bash
+python scripts/gdrive_sync.py --oauth \
+  --folder-id "$GDRIVE_FOLDER_ID" \
+  prune-revisions \
+  --remote-subfolder logs \
+  --name update.log \
+  --keep 2 \
+  --optional
+```
+
+La cuenta de servicio sigue usándose para leer:
+
+```bash
+python scripts/gdrive_sync.py \
+  --credentials service-account.json \
+  --folder-id "$GDRIVE_FOLDER_ID" \
+  download \
+  --remote-subfolder logs \
+  --name update.log \
+  --dest /tmp/update.log \
+  --optional
+```
 
 ## Snapshots consultables
 
