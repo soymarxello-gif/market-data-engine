@@ -91,6 +91,44 @@ def test_existing_rollback_never_overwritten(tmp_path):
     assert marker.read_text()=='original'
 
 
+def test_recover_continues_when_database_differs_from_manifest(tmp_path):
+    database,manifest,parts,output=fixture(tmp_path)
+    with database.open('ab') as stream:stream.write(b' ')
+    report=rollback.prepare_snapshot(database,manifest,parts,output,recover=True)
+    assert report['status']=='recovery_unverified_publication'
+    assert report['recover'] is True
+    assert report['observed_database']['size_bytes']==database.stat().st_size
+    assert set(path.name for path in output.iterdir())=={
+        'us_market_5y.db.zip','recovery_inventory.json'}
+    with zipfile.ZipFile(output/'us_market_5y.db.zip') as stored:
+        assert stored.namelist()==['us_market_5y.db']
+
+
+def test_recover_without_mismatch_still_verifies_original(tmp_path):
+    database,manifest,parts,output=fixture(tmp_path)
+    report=rollback.prepare_snapshot(database,manifest,parts,output,recover=True)
+    assert report['status']=='verified_original_publication'
+    assert set(path.name for path in output.iterdir())=={
+        'us_market_5y.db.zip','master_manifest.json','rollback_inventory.json'}
+
+
+def test_recover_false_still_rejects_mismatch(tmp_path):
+    database,manifest,parts,output=fixture(tmp_path)
+    with database.open('ab') as stream:stream.write(b' ')
+    with pytest.raises(ValueError,match='Restored database does not match'):
+        rollback.prepare_snapshot(database,manifest,parts,output,recover=False)
+    assert not output.exists()
+
+
+def test_recover_input_only_enabled_for_manual_dispatch():
+    text=(ROOT/'.github/workflows/update_market_data.yml').read_text(encoding='utf-8')
+    assert 'recover:' in text
+    assert 'default: false' in text
+    assert 'github.event_name == \'workflow_dispatch\' && inputs.recover == true' in text
+    assert 'echo "flag=--recover" >> "$GITHUB_OUTPUT"' in text
+    assert text.count('--recover') == 1
+
+
 def test_read_only_pr_workflow_has_no_update_or_credentials():
     text=(ROOT/'.github/workflows/validate_market_changes.yml').read_text(encoding='utf-8')
     assert 'pull_request:' in text and 'contents: read' in text

@@ -8,6 +8,11 @@ on:
         type: boolean
         required: false
         default: false
+      recover:
+        description: "Modo de recuperación manual: si la base descargada no coincide con el manifiesto publicado, registrar warning y continuar con la base descargada para re-publicar un estado consistente (solo workflow_dispatch)"
+        type: boolean
+        required: false
+        default: false
   schedule:
     # Hourly probes cover regular and early closes in both EST and EDT.
     # Retry probes cross UTC midnight; the unchanged manifest gate caps +45 through <360 minutes.
@@ -149,13 +154,18 @@ jobs:
               db.unlink()
           PY
 
+      - name: Enable manual recovery bypass for forced dispatch
+        id: rollback_args
+        if: github.event_name == 'workflow_dispatch' && inputs.recover == true
+        run: echo "flag=--recover" >> "$GITHUB_OUTPUT"
+
       - name: Verify and stage original publication rollback
         run: |
           python scripts/prepare_rollback_snapshot.py \
             --db data/us_market_5y.db \
             --manifest rollback-input/master_manifest.json \
             --parts-dir data/master_parts \
-            --output rollback
+            --output rollback ${{ steps.rollback_args.outputs.flag }}
 
       - name: Preserve original publication rollback
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
