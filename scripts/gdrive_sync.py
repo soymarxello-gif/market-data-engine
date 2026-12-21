@@ -7,12 +7,53 @@ from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/drive"]
 
+OAUTH_TOKEN_URI = "https://oauth2.googleapis.com/token"
+
 
 def service(json_path: str):
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
 
     creds = service_account.Credentials.from_service_account_file(json_path, scopes=SCOPES)
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def oauth_credentials_from_env(environ=None):
+    """Build user OAuth credentials from a refresh token in the environment.
+
+    Service accounts cannot create new files in a personal "My Drive" once they
+    hit the storage quota boundary (403 storageQuotaExceeded). Writes that may
+    create objects should therefore use ``--oauth`` while reads can keep using
+    the service account.
+    """
+    env = os.environ if environ is None else environ
+    required = {
+        "GOOGLE_OAUTH_CLIENT_ID": env.get("GOOGLE_OAUTH_CLIENT_ID"),
+        "GOOGLE_OAUTH_CLIENT_SECRET": env.get("GOOGLE_OAUTH_CLIENT_SECRET"),
+        "GOOGLE_OAUTH_REFRESH_TOKEN": env.get("GOOGLE_OAUTH_REFRESH_TOKEN"),
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        raise RuntimeError(
+            "missing OAuth environment variables: " + ", ".join(missing)
+        )
+
+    from google.oauth2.credentials import Credentials
+
+    return Credentials(
+        None,
+        refresh_token=required["GOOGLE_OAUTH_REFRESH_TOKEN"],
+        token_uri=env.get("GOOGLE_OAUTH_TOKEN_URI", OAUTH_TOKEN_URI),
+        client_id=required["GOOGLE_OAUTH_CLIENT_ID"],
+        client_secret=required["GOOGLE_OAUTH_CLIENT_SECRET"],
+        scopes=SCOPES,
+    )
+
+
+def oauth_service(environ=None):
+    from googleapiclient.discovery import build
+
+    creds = oauth_credentials_from_env(environ)
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
@@ -220,6 +261,15 @@ def prune_revisions(svc, file_id: str, keep: int = 1) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--credentials", default=os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "service-account.json"))
+    parser.add_argument(
+        "--oauth",
+        action="store_true",
+        help=(
+            "Use user OAuth credentials from GOOGLE_OAUTH_CLIENT_ID, "
+            "GOOGLE_OAUTH_CLIENT_SECRET and GOOGLE_OAUTH_REFRESH_TOKEN "
+            "instead of the service account."
+        ),
+    )
     parser.add_argument("--folder-id", required=True)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -251,7 +301,7 @@ def main() -> None:
     prune.add_argument("--optional", action="store_true")
 
     args = parser.parse_args()
-    svc = service(args.credentials)
+    svc = oauth_service() if args.oauth else service(args.credentials)
 
     if args.command == "download":
         parent = subfolder_id(svc, args.folder_id, args.remote_subfolder)
