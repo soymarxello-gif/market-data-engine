@@ -240,7 +240,7 @@ jobs:
           print("--- diferencias ---")
           bad["high_minus_max"] = bad["high"] - bad[["open","close","low"]].max(axis=1)
           bad["low_below_min"] = bad[["open","close","high"]].min(axis=1) - bad["low"]
-          print(bad[[c for c in ["ticker","as_of_date","high_minus_max","low_below_min"] if c in df.columns]].to_string())
+          print(bad[["ticker","as_of_date","high_minus_max","low_below_min"]].to_string())
           PY
           
       - name: Prepare compressed master
