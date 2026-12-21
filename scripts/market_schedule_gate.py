@@ -16,14 +16,50 @@ MAXIMUM_AFTER_CLOSE = 360
 MAX_BACKLOG_SESSIONS = 20  # Runner refreshes 30 calendar days; larger gaps need separate review.
 MAX_BACKLOG_CALENDAR_DAYS = 28  # Conservative margin for runner UTC end date and inclusive boundaries.
 
+SUPPORTED_SCHEMA_VERSIONS = (4, 5)
+QUERY_EXPORT_FILES = {
+    "latest_market_snapshot.csv",
+    "latest_webull_options_snapshot.csv",
+    "latest_webull_futures_snapshot.csv",
+}
+QUERY_EXPORT_SCHEMA_VERSION = 1
+
 
 def _latest_session_on_or_before(calendar, local_date: date) -> pd.Timestamp:
     return calendar.date_to_session(pd.Timestamp(local_date), direction="previous")
 
 
+def _validate_query_exports(exports):
+    if not isinstance(exports, list) or len(exports) != 3:
+        raise ValueError("schema_version=5 requires exactly 3 query_exports")
+    declared = []
+    for item in exports:
+        if not isinstance(item, dict):
+            raise ValueError("invalid query export declaration")
+        if item.get("file") not in QUERY_EXPORT_FILES:
+            raise ValueError("invalid query export file")
+        if type(item.get("schema_version")) is not int or item["schema_version"] != QUERY_EXPORT_SCHEMA_VERSION:
+            raise ValueError("invalid query export schema_version")
+        if not isinstance(item.get("size_bytes"), int) or item["size_bytes"] <= 0:
+            raise ValueError("invalid query export size")
+        if not isinstance(item.get("rows"), int) or item["rows"] <= 0:
+            raise ValueError("invalid query export rows")
+        sha256 = item.get("sha256")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+            raise ValueError("invalid query export sha256")
+        declared.append(item["file"])
+    if set(declared) != QUERY_EXPORT_FILES:
+        raise ValueError("query_exports do not match stable snapshot files")
+
+
 def _validate_manifest(calendar, manifest, current, target_session):
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != 4:
-        raise ValueError("supported schema_version=4 required")
+    if not isinstance(manifest, dict):
+        raise ValueError("manifest must be an object")
+    schema_version = manifest.get("schema_version")
+    if type(schema_version) is not int or schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError("supported schema_version=4 or 5 required")
+    if schema_version == 5:
+        _validate_query_exports(manifest.get("query_exports"))
     if manifest.get("validation_status") != "ok" or manifest.get("validation_errors") != []:
         raise ValueError("published validation not successful")
     published = []
