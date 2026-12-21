@@ -1,4 +1,4 @@
-"""Proposal only: fill two stochastic columns on existing indicator rows only."""
+"""Backfill only the additive stochastic columns (stoch_k_14_3_3, stoch_d_14_3_3) on existing indicator rows."""
 import argparse
 from pathlib import Path
 import sys
