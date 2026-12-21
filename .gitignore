@@ -10,6 +10,13 @@ venv/
 
 # Local data and generated exports
 data/
+distribution/
+master_publish/
+snapshots/
+reports/
+rollback/
+rollback-input/
+gate/
 tmp/
 logs/
 backups/
@@ -20,4 +27,5 @@ sector_exports/
 # Credentials and local environment
 .env
 service-account.json
+gate-service-account.json
 *.secret.json

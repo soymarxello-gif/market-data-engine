@@ -8,6 +8,9 @@ on:
       - "tests/**"
       - ".github/workflows/update_market_data.yml"
       - ".github/workflows/validate_market_changes.yml"
+      - "pyproject.toml"
+      - "requirements-automation.txt"
+      - "config.example.toml"
 
 permissions:
   contents: read

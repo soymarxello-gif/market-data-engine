@@ -1,8 +1,8 @@
-# Automatizacion Market Data Engine
+# Automatización Market Data Engine
 
 ## Estado actual en Drive
 
-Carpeta raiz:
+Carpeta raíz:
 
 ```text
 GDRIVE_FOLDER_ID=<GDRIVE_FOLDER_ID>
@@ -35,18 +35,16 @@ Copiar al repositorio privado:
 ```text
 .github/workflows/update_market_data.yml
 scripts/gdrive_sync.py
-scripts/export_sector_dbs.py
 scripts/run_daily_update.py
 scripts/build_query_snapshots.py
 requirements-automation.txt
 ```
 
-El repo debe contener tambien el motor Python:
+El repo debe contener también el motor Python:
 
 ```text
 src/market_data_engine/
 pyproject.toml
-requirements.txt
 ```
 
 ## Secrets en GitHub
@@ -98,7 +96,7 @@ una sola vez:
    `access_type=offline` y `prompt=consent` para obtener `refresh_token`.
 4. Guardar los tres valores como secrets en GitHub.
 
-## Primera ejecucion
+## Primera ejecución
 
 Ejecutar manualmente desde GitHub:
 
@@ -106,18 +104,18 @@ Ejecutar manualmente desde GitHub:
 Actions > Update market data > Run workflow
 ```
 
-La primera ejecucion puede tardar bastante porque reconstruye 5 anios para todo
+La primera ejecución puede tardar bastante porque reconstruye 5 años para todo
 el universo. Las ejecuciones siguientes descargan la DB desde Drive, refrescan
-el ultimo tramo historico, recalculan el solapamiento necesario de indicadores,
+el último tramo histórico, recalculan el solapamiento necesario de indicadores,
 validan cobertura y frescura y publican el master compacto de forma atómica.
-Si aparece un split nuevo se fuerza el refresco historico y de indicadores.
+Si aparece un split nuevo se fuerza el refresco histórico y de indicadores.
 
-La publicacion se detiene si falla integridad, calidad, cobertura o cualquiera
+La publicación se detiene si falla integridad, calidad, cobertura o cualquiera
 de los snapshots consultables. El manifiesto se publica al final e incluye la
 sección `query_exports` con nombre, checksum y tamaño de cada CSV. Los CSV usan
 nombres estables; durante la subida puede existir una diferencia temporal entre
 los bytes y los hashes del manifiesto anterior. El consumidor debe rechazar esa
-mezcla y reintentar; no se garantiza disponibilidad continua de la generacion
+mezcla y reintentar; no se garantiza disponibilidad continua de la generación
 anterior.
 
 ## Probar el OAuth de escritura localmente
@@ -209,7 +207,7 @@ latest_webull_options_snapshot.csv
 latest_webull_futures_snapshot.csv
 ```
 
-Se generan con `scripts/build_query_snapshots.py` desde la base de distribucion
+Se generan con `scripts/build_query_snapshots.py` desde la base de distribución
 validada y el manifiesto publica sus checksums en `query_exports`.
 
 ## Horario
@@ -227,7 +225,7 @@ descargar ni publicar la base. `workflow_dispatch` continúa disponible.
 ## Limitaciones conocidas
 
 - Las fuentes gratuitas pueden rate-limitar o cambiar formato.
-- La primera reconstruccion completa podria acercarse al timeout de GitHub
+- La primera reconstrucción completa podría acercarse al timeout de GitHub
   Actions si Yahoo/Stooq responden lento.
 - No escribir SQLite directamente dentro de Google Drive Desktop; siempre usar
-  descarga temporal, actualizacion local, verificacion y reemplazo.
+  descarga temporal, actualización local, verificación y reemplazo.
