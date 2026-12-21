@@ -89,12 +89,10 @@ no los hagas por tu cuenta:
 - Los consumidores validan checksums y usan los nombres estables; no rompas
   ese contrato.
 
-Nota detectada (prevalece lo que ejecuta la CI): hoy
-`scripts/market_schedule_gate.py` valida el manifiesto publicado exigiendo
-`schema_version == 4`, mientras que `scripts/build_master_manifest.py` genera
-`SCHEMA_VERSION = 5`. Es una incoherencia real entre el gate que ejecuta la CI
-y el generador del manifiesto. No la "arregles" por tu cuenta cambiando el gate
-o el builder; repórtala y requiere aprobación humana.
+Nota resuelta (con aprobación humana): `scripts/market_schedule_gate.py`
+acepta `schema_version` 4 (transición) y 5. Para `schema_version=5` valida
+`query_exports` (3 snapshots estables con `schema_version=1`, `sha256`,
+`size_bytes` y `rows`) sin relajar el resto de comprobaciones del gate.
 
 ## Workflows y `.github`
 
