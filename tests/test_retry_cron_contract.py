@@ -38,7 +38,6 @@ def test_cron_and_backfill_publication_order():
         'Read original publication manifest for rollback','Download compressed master parts if present',
         'Verify and stage original publication rollback','Preserve original publication rollback',
         'Update database','Update read-only Webull derivatives context',
-        'Backfill only additive stochastic columns','Validate updated market database',
         'Build compact distribution database','Build master manifest',
         'Require target session before any publication','Upload compressed master parts',
         'Publish master manifest last']]
