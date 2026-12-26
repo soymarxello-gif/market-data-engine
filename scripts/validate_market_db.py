@@ -13,10 +13,6 @@ from typing import Any, Iterator
 REQUIRED_TABLES = {
     "assets": {"ticker", "name", "asset_type", "sector", "industry", "data_status", "last_bar_date"},
     "daily_bars": {"ticker", "date", "open", "high", "low", "close", "adjusted_close", "volume", "source"},
-    "daily_indicators": {
-        "ticker", "date", "close", "rsi_14", "macd_line", "macd_signal",
-        "atr_14", "rel_volume_20", "adjustment_factor", "price_basis",
-    },
     "fundamentals_snapshot": {"ticker", "as_of_date", "market_cap", "source"},
     "quality_events": {"id", "severity", "code", "message"},
     "corporate_actions": {"ticker", "action_date", "action_type", "source"},
@@ -72,19 +68,11 @@ def latest_ticker_snapshot(conn: sqlite3.Connection, tickers: list[str]) -> list
                 a.industry,
                 b.date,
                 b.close,
-                b.volume,
-                i.rsi_14,
-                i.macd_line,
-                i.macd_signal,
-                i.atr_pct_14,
-                i.rel_volume_20
+                b.volume
             FROM assets a
             LEFT JOIN daily_bars b
                 ON b.ticker = a.ticker
                AND b.date = (SELECT MAX(date) FROM daily_bars WHERE ticker = a.ticker)
-            LEFT JOIN daily_indicators i
-                ON i.ticker = b.ticker
-               AND i.date = b.date
             WHERE a.ticker = ?
             """,
             (ticker.upper(),),
@@ -100,7 +88,6 @@ def validate(
     sample_tickers: list[str],
     min_history_coverage: float = 0.98,
     min_latest_coverage: float = 0.95,
-    indicator_retention_days: int | None = None,
     as_of_date: date | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     reference_date = as_of_date or date.today()
@@ -156,7 +143,6 @@ def validate(
                 """,
             ),
             "daily_bars": scalar(conn, "SELECT COUNT(*) FROM daily_bars"),
-            "daily_indicators": scalar(conn, "SELECT COUNT(*) FROM daily_indicators"),
             "fundamentals_snapshot": scalar(conn, "SELECT COUNT(*) FROM fundamentals_snapshot"),
             "quality_events": scalar(conn, "SELECT COUNT(*) FROM quality_events"),
             "sectors": scalar(conn, "SELECT COUNT(DISTINCT sector) FROM assets WHERE sector IS NOT NULL"),
@@ -204,12 +190,8 @@ def validate(
                       SELECT 1 FROM daily_bars b
                       WHERE b.ticker = a.ticker AND b.date >= ?
                   )
-                  AND EXISTS (
-                      SELECT 1 FROM daily_indicators i
-                      WHERE i.ticker = a.ticker AND i.date >= ?
-                  )
                 """,
-                (cutoff, cutoff),
+                (cutoff,),
             )
             latest_coverage = latest_assets / active_assets if active_assets else 1.0
             report["coverage"].update(
@@ -222,43 +204,11 @@ def validate(
             )
             if latest_coverage < min_latest_coverage:
                 errors.append(
-                    "Fresh bar/indicator coverage is insufficient: "
+                    "Fresh bar coverage is insufficient: "
                     f"{latest_coverage:.2%} < {min_latest_coverage:.2%}"
                 )
         else:
             errors.append("Could not parse last bar date")
-
-        if indicator_retention_days is not None:
-            indicator_cutoff = scalar(
-                conn,
-                "SELECT date(MAX(date), ?) FROM daily_indicators",
-                (f"-{indicator_retention_days} days",),
-            )
-            report["indicator_retention"] = {
-                "mode": "BOUNDED_RECENT_HISTORY",
-                "days": indicator_retention_days,
-                "cutoff": indicator_cutoff,
-                "historical_indicators_recomputable": True,
-            }
-            missing_indicator_sql = """
-                SELECT COUNT(*)
-                FROM daily_bars b
-                LEFT JOIN daily_indicators i
-                  ON i.ticker = b.ticker
-                 AND i.date = b.date
-                WHERE b.date >= ? AND i.ticker IS NULL
-            """
-            missing_indicator_params = (indicator_cutoff,)
-        else:
-            missing_indicator_sql = """
-                SELECT COUNT(*)
-                FROM daily_bars b
-                LEFT JOIN daily_indicators i
-                  ON i.ticker = b.ticker
-                 AND i.date = b.date
-                WHERE i.ticker IS NULL
-            """
-            missing_indicator_params = ()
 
         quality = {
             "bad_ohlc_rows": scalar(
@@ -274,9 +224,6 @@ def validate(
                    OR volume < 0
                 """,
             ),
-            "bars_without_indicator_row": scalar(
-                conn, missing_indicator_sql, missing_indicator_params
-            ),
             "latest_assets_without_bars": scalar(
                 conn,
                 """
@@ -288,40 +235,6 @@ def validate(
                       FROM daily_bars b
                       WHERE b.ticker = a.ticker
                   )
-                """,
-            ),
-            "latest_indicator_nulls": scalar(
-                conn,
-                """
-                WITH latest AS (
-                    SELECT ticker, MAX(date) AS date
-                    FROM daily_indicators
-                    GROUP BY ticker
-                )
-                SELECT COUNT(*)
-                FROM latest l
-                JOIN daily_indicators i
-                  ON i.ticker = l.ticker
-                 AND i.date = l.date
-                WHERE i.rsi_14 IS NULL
-                   OR i.macd_line IS NULL
-                   OR i.macd_signal IS NULL
-                   OR i.atr_14 IS NULL
-                """,
-            ),
-            "latest_raw_price_basis": scalar(
-                conn,
-                """
-                WITH latest AS (
-                    SELECT ticker, MAX(date) AS date
-                    FROM daily_indicators
-                    GROUP BY ticker
-                )
-                SELECT COUNT(*)
-                FROM latest l
-                JOIN daily_indicators i
-                  ON i.ticker = l.ticker AND i.date = l.date
-                WHERE i.price_basis != 'adjusted_close'
                 """,
             ),
         }
@@ -345,17 +258,8 @@ def validate(
 
         if quality["bad_ohlc_rows"]:
             errors.append(f"Bad OHLC/volume rows: {quality['bad_ohlc_rows']}")
-        if quality["bars_without_indicator_row"]:
-            errors.append(f"Bars without indicator rows: {quality['bars_without_indicator_row']}")
         if quality["latest_assets_without_bars"]:
             errors.append(f"Assets marked ok but without bars: {quality['latest_assets_without_bars']}")
-        if quality["latest_indicator_nulls"]:
-            warnings.append(f"Latest indicator rows with missing core indicators: {quality['latest_indicator_nulls']}")
-        if quality["latest_raw_price_basis"]:
-            warnings.append(
-                "Latest indicator rows using raw-close fallback: "
-                f"{quality['latest_raw_price_basis']}"
-            )
 
         top_sectors = conn.execute(
             """
@@ -380,7 +284,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-stale-days", type=int, default=7)
     parser.add_argument("--min-history-coverage", type=float, default=0.98)
     parser.add_argument("--min-latest-coverage", type=float, default=0.95)
-    parser.add_argument("--indicator-retention-days", type=int)
     parser.add_argument(
         "--as-of-date",
         help="Reference date in YYYY-MM-DD format. Defaults to today's date.",
@@ -388,7 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sample-tickers",
         default="AAPL,MSFT,NVDA,META,GOOGL,TSLA",
-        help="Comma-separated tickers to print latest bars/indicators for if present.",
+        help="Comma-separated tickers to print latest bars for if present.",
     )
     return parser
 
@@ -410,7 +313,6 @@ def main() -> None:
         sample_tickers,
         args.min_history_coverage,
         args.min_latest_coverage,
-        args.indicator_retention_days,
         as_of_date,
     )
     report["status"] = "error" if errors else "ok"
