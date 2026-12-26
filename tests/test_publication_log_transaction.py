@@ -12,11 +12,10 @@ class PublicationLogTransaction(unittest.TestCase):
                                   cls.path.read_text(), flags=re.M|re.S))
         cls.names=list(cls.steps)
 
-    def test_stochastic_appends_only_to_existing_operational_log(self):
-        self.assertIn('tee -a logs/update.log',self.steps['Backfill only additive stochastic columns'])
-        self.assertIn('--pattern "logs/update.log"',self.steps['Upload operational log'])
-        self.assertNotIn('stochastic_backfill.log',self.path.read_text())
-
+    def test_stochastic_backfill_step_is_removed(self):
+        self.assertNotIn('Backfill only additive stochastic columns', self.steps)
+        self.assertNotIn('backfill_stochastic.py', self.path.read_text(encoding='utf-8'))
+    
     def test_auxiliary_failures_happen_before_first_market_part_write(self):
         index=self.names.index
         for step in ('Require target session before any publication','Preserve validated candidate manifest','Upload operational log'):
