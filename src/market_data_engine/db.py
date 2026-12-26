@@ -216,11 +216,7 @@ def init_db(db_path: str | Path) -> None:
         _ensure_column(conn, "assets", "universe_source", "TEXT")
         _ensure_column(conn, "assets", "historical_source", "TEXT")
         _ensure_column(conn, "assets", "last_bar_date", "TEXT")
-        _ensure_column(conn, "daily_indicators", "stoch_k_14_3_3", "REAL")
-        _ensure_column(conn, "daily_indicators", "stoch_d_14_3_3", "REAL")
-        _ensure_column(conn, "daily_indicators", "adjustment_factor", "REAL")
-        _ensure_column(conn, "daily_indicators", "price_basis", "TEXT NOT NULL DEFAULT 'adjusted_close'")
-
+       
 
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
     existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
