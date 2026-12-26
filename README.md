@@ -9,13 +9,11 @@ Este módulo separa la base histórica cruda de las vistas operativas:
 - `assets`: universo limpio de acciones y ADRs.
 - `fundamentals_snapshot`: market cap, sector, industria y fecha/fuente.
 - `daily_bars`: OHLCV diario ajustable a 5 años.
-- `daily_indicators`: RSI, MACD, OBV, ATR, MOM, medias, volumen relativo y retornos.
 - `etl_runs` / `quality_events`: control de ejecuciones y calidad de datos.
 - `universe_runs` / `universe_snapshots`: universo reproducible por fecha.
 - `corporate_actions`: splits y dividendos observados en Yahoo.
 
-Los indicadores de precio se calculan con OHLC ajustado cuando Yahoo entrega
-`adjusted_close`. El precio bruto se conserva para volumen monetario. Si una
+El precio bruto se conserva para volumen monetario. Si una
 fuente no ofrece ajuste verificable, la fila queda marcada como
 `raw_close_fallback` y la validación lo declara.
 
@@ -49,7 +47,6 @@ PYTHONPATH=src python -m market_data_engine.cli backfill-history \
   --lookback-years 5 \
   --workers 6 \
   --progress-every 50
-PYTHONPATH=src python -m market_data_engine.cli compute-indicators --db ./data/us_market_5y.db
 PYTHONPATH=src python -m market_data_engine.cli summarize --db ./data/us_market_5y.db
 ```
 
@@ -59,7 +56,7 @@ Para refrescar también los activos ya cargados, agrega `--include-existing`.
 ## Validar una descarga local
 
 Después de descargar `us_market_5y.db` desde Drive, valida que la base abra bien,
-que tenga las tablas esperadas, barras, indicadores, sectores e integridad SQLite:
+que tenga las tablas esperadas, barras, sectores e integridad SQLite:
 
 ```bash
 python scripts/validate_market_db.py --db ./data/us_market_5y.db
@@ -71,47 +68,11 @@ Para validar una base sectorial descomprimida:
 python scripts/validate_market_db.py --db ./data/sectors/us_market_5y_sector_Technology.db
 ```
 
-La salida termina con `"status": "ok"` cuando no hay errores bloqueantes. La
-validación exige por defecto 98% de cobertura histórica y 95% de cobertura
+La salida termina con `"status": "ok"` cuando no hay errores bloqueantes.
+La validación exige por defecto 98% de cobertura histórica y 95% de cobertura
 fresca entre los activos activos; una base parcial ya no puede aprobar.
+Market Data Engine entrega datos filtrados, los indicadores los calcula Analista.
 
-## Consultar rotación y candidatos
-
-Una vez validada la base local, puedes consultar el resumen operativo:
-
-```bash
-python scripts/query_market_db.py --db ./data/us_market_5y.db --mode summary
-```
-
-Ranking de rotación sectorial:
-
-```bash
-python scripts/query_market_db.py --db ./data/us_market_5y.db --mode sectors --limit 20
-```
-
-Primer filtro de candidatos swing long:
-
-```bash
-python scripts/query_market_db.py --db ./data/us_market_5y.db --mode candidates --limit 50
-```
-
-Exportar candidatos a CSV:
-
-```bash
-python scripts/query_market_db.py --db ./data/us_market_5y.db --mode candidates --limit 100 --csv-out ./data/candidates.csv
-```
-
-Filtros útiles:
-
-- `--sectors Technology,Healthcare`
-- `--tickers AAPL,MSFT,NVDA`
-- `--min-dollar-volume 50000000`
-- `--rsi-min 25 --rsi-max 65`
-- `--allow-negative-macd-hist`
-
-Este ranking es un prefiltro de investigación. No reemplaza un motor de setups,
-MACD semanal, earnings, riesgo, niveles ni calidad de ejecución, y no debe
-interpretarse como recomendación operativa.
 
 ## Uso en Windows con Google Drive
 
@@ -122,12 +83,6 @@ revisión ocupa menos de la mitad que el SQLite sin comprimir. Los respaldos
 históricos se conservan localmente, no en Drive. El ZIP se divide en partes de
 90 MiB para mantener cada objeto dentro de límites de transferencia previsibles;
 el manifiesto publica checksum y tamaño de cada parte y del archivo reconstruido.
-
-La copia distribuida conserva toda la historia OHLCV y 180 días de indicadores
-persistidos. Ese horizonte cubre la actualización incremental y la auditoría
-reciente; los indicadores más antiguos se regeneran determinísticamente desde
-las barras cuando se requieren. Antes de compactar, la base completa se valida,
-y los respaldos históricos completos permanecen en el equipo local.
 
 La base maestra ya contiene los 11 ETF sectoriales y los 14 ETF industriales de
 referencia, por lo que no se necesitan bases sectoriales separadas para Analista
@@ -201,7 +156,6 @@ Para usar CSV reales:
 PYTHONPATH=src python -m market_data_engine.cli init-db --db ./market_data.db
 PYTHONPATH=src python -m market_data_engine.cli load-assets --db ./market_data.db --csv assets.csv
 PYTHONPATH=src python -m market_data_engine.cli load-bars --db ./market_data.db --csv daily_bars.csv
-PYTHONPATH=src python -m market_data_engine.cli compute-indicators --db ./market_data.db
 ```
 
 ## Snapshots consultables
@@ -209,9 +163,6 @@ PYTHONPATH=src python -m market_data_engine.cli compute-indicators --db ./market
 Además del master comprimido, la publicación genera tres CSV consultables con
 nombres estables:
 
-- `latest_market_snapshot.csv`: una fila por activo activo con su última barra
-  diaria, indicadores núcleo, MACD semanal, `quality_status`, `quality_issues`,
-  `stale_days` y `is_latest_market_session`.
 - `latest_webull_options_snapshot.csv`: contexto de opciones Webull para los
   ETF de referencia con `options_enabled=1`.
 - `latest_webull_futures_snapshot.csv`: último snapshot de futuros de
