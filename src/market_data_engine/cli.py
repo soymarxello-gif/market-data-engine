@@ -49,14 +49,6 @@ def build_parser() -> argparse.ArgumentParser:
     backfill.add_argument("--workers", type=int, default=4)
     backfill.add_argument("--progress-every", type=int, default=50)
     backfill.add_argument("--include-existing", action="store_true")
-
-    indicators = sub.add_parser("compute-indicators")
-    indicators.add_argument("--db", required=True)
-    indicators.add_argument("--source")
-    indicators.add_argument(
-        "--incremental-days",
-        type=int,
-        help="Recompute only the latest overlap while retaining 420 bars of warm-up history.",
     )
 
     sample = sub.add_parser("run-sample")
@@ -110,19 +102,6 @@ def main() -> None:
                     progress_every=args.progress_every,
                     skip_existing=not args.include_existing,
                 ),
-                indent=2,
-            )
-        )
-    elif args.command == "compute-indicators":
-        print(
-            json.dumps(
-                {
-                    "daily_indicators_written": compute_and_store_indicators(
-                        args.db,
-                        args.source,
-                        incremental_days=args.incremental_days,
-                    )
-                },
                 indent=2,
             )
         )
