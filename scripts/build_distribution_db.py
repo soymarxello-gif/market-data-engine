@@ -11,10 +11,10 @@ def build_distribution_database(
     source: Path,
     output: Path,
     *,
-    indicator_retention_days: int = 180,
+    retention_days: int = 180,
 ) -> dict:
-    if indicator_retention_days < 60:
-        raise ValueError("indicator_retention_days must be at least 60")
+    if retention_days < 60:
+        raise ValueError("retention_days must be at least 60")
     if not source.is_file():
         raise FileNotFoundError(source)
 
@@ -27,14 +27,11 @@ def build_distribution_database(
 
     try:
         with closing(sqlite3.connect(partial)) as conn:
-            latest = conn.execute("SELECT MAX(date) FROM daily_indicators").fetchone()[0]
+            # Indicators are owned by Analista; never distribute them.
+            conn.execute("DROP TABLE IF EXISTS daily_indicators")
+            latest = conn.execute("SELECT MAX(date) FROM daily_bars").fetchone()[0]
             if not latest:
-                raise RuntimeError("daily_indicators is empty")
-            before = int(conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0])
-            conn.execute(
-                "DELETE FROM daily_indicators WHERE date < date(?, ?)",
-                (latest, f"-{indicator_retention_days} days"),
-            )
+                raise RuntimeError("daily_bars is empty")
             webull_removed = 0
             has_webull = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='webull_option_metrics'"
@@ -42,12 +39,10 @@ def build_distribution_database(
             if has_webull:
                 cursor = conn.execute(
                     "DELETE FROM webull_option_metrics WHERE as_of_date < date(?, ?)",
-                    (latest, f"-{indicator_retention_days} days"),
+                    (latest, f"-{retention_days} days"),
                 )
                 webull_removed = max(cursor.rowcount, 0)
             conn.commit()
-            after = int(conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0])
-            earliest = conn.execute("SELECT MIN(date) FROM daily_indicators").fetchone()[0]
             integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 raise RuntimeError(f"SQLite integrity failed before vacuum: {integrity}")
@@ -65,12 +60,8 @@ def build_distribution_database(
         "status": "PASS",
         "source": str(source),
         "output": str(output),
-        "indicator_retention_days": indicator_retention_days,
-        "latest_indicator_date": latest,
-        "earliest_indicator_date": earliest,
-        "indicator_rows_before": before,
-        "indicator_rows_after": after,
-        "indicator_rows_removed": before - after,
+        "retention_days": retention_days,
+        "latest_bar_date": latest,
         "webull_option_rows_removed": webull_removed,
         "database_size_bytes": output.stat().st_size,
     }
@@ -82,14 +73,14 @@ def main() -> None:
     )
     parser.add_argument("--source", required=True)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--indicator-retention-days", type=int, default=180)
+    parser.add_argument("--retention-days", type=int, default=180)
     parser.add_argument("--report")
     args = parser.parse_args()
 
     result = build_distribution_database(
         Path(args.source),
         Path(args.out),
-        indicator_retention_days=args.indicator_retention_days,
+        retention_days=args.retention_days,
     )
     if args.report:
         report = Path(args.report)
