@@ -6,7 +6,6 @@ import json
 from .db import init_db
 from .pipeline import (
     backfill_history,
-    compute_and_store_indicators,
     fetch_and_store_universe,
     generate_sample,
     load_assets,
@@ -49,7 +48,6 @@ def build_parser() -> argparse.ArgumentParser:
     backfill.add_argument("--workers", type=int, default=4)
     backfill.add_argument("--progress-every", type=int, default=50)
     backfill.add_argument("--include-existing", action="store_true")
-    )
 
     sample = sub.add_parser("run-sample")
     sample.add_argument("--db", required=True)
@@ -91,11 +89,11 @@ def main() -> None:
             json.dumps(
                 backfill_history(
                     args.db,
-                        source=args.source,
-                        fallback_source=args.fallback_source,
-                        lookback_years=args.lookback_years,
-                        lookback_days=args.lookback_days,
-                        end_date=args.end_date,
+                    source=args.source,
+                    fallback_source=args.fallback_source,
+                    lookback_years=args.lookback_years,
+                    lookback_days=args.lookback_days,
+                    end_date=args.end_date,
                     ticker_limit=args.ticker_limit,
                     tickers=tickers,
                     workers=args.workers,
