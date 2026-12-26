@@ -25,22 +25,6 @@ def has_table(db: Path, table: str) -> bool:
     return bool(row)
 
 
-def has_new_split(db: Path) -> bool:
-    if not has_table(db, "corporate_actions"):
-        return False
-    with closing(sqlite3.connect(db)) as conn:
-        row = conn.execute(
-            """
-            SELECT 1
-            FROM corporate_actions
-            WHERE action_type = 'split'
-              AND date(recorded_at) = date('now')
-            LIMIT 1
-            """
-        ).fetchone()
-    return bool(row)
-
-
 def reference_assets_needing_history(db: Path, minimum_rows: int = 300) -> list[str]:
     if not has_table(db, "reference_instruments"):
         return []
@@ -67,7 +51,6 @@ def summarize(db: Path) -> dict:
             "assets": conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0],
             "assets_with_history": conn.execute("SELECT COUNT(*) FROM assets WHERE data_status = 'ok'").fetchone()[0],
             "daily_bars": conn.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0],
-            "daily_indicators": conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0],
             "integrity_check": conn.execute("PRAGMA integrity_check").fetchone()[0],
         }
 
@@ -152,10 +135,6 @@ def main() -> None:
             ]
         )
 
-    indicator_cmd = [py, *cli, "compute-indicators", "--db", str(db)]
-    if not fresh_build and not has_new_split(db):
-        indicator_cmd.extend(["--incremental-days", str(args.daily_lookback_days + 15)])
-    run(indicator_cmd)
     summary = summarize(db)
     print(json.dumps(summary, indent=2))
     if summary["integrity_check"] != "ok":
