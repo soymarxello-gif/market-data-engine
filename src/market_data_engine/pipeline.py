@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 
 from .db import connect, init_db
-from .indicators import compute_indicators
 from .quality import DataQualityError, validate_bars
 from .sources import SourceError, fetch_daily_bars, fetch_tradingview_universe
 from .universe import filter_universe
@@ -477,103 +476,12 @@ def backfill_history(
     return stats
 
 
-def compute_and_store_indicators(
-    db_path: str | Path,
-    source: str | None = None,
-    *,
-    incremental_days: int | None = None,
-    history_rows: int = 420,
-) -> int:
-    init_db(db_path)
-    where = "WHERE a.is_active = 1"
-    params: tuple[object, ...] = ()
-    if source:
-        where += " AND b.source = ?"
-        params = (source,)
-    ranked_query = f"""
-        WITH ranked_bars AS (
-            SELECT
-                b.ticker, b.date, b.open, b.high, b.low, b.close,
-                b.adjusted_close, b.volume, b.vwap,
-                ROW_NUMBER() OVER (
-                    PARTITION BY b.ticker, b.date
-                    ORDER BY
-                        CASE WHEN b.source = a.historical_source THEN 0 ELSE 1 END,
-                        b.updated_at DESC,
-                        b.source
-                ) AS source_rank
-            FROM daily_bars b
-            JOIN assets a ON a.ticker = b.ticker
-            {where}
-        ), selected_bars AS (
-            SELECT ticker, date, open, high, low, close, adjusted_close, volume, vwap
-            FROM ranked_bars
-            WHERE source_rank = 1
-        )
-    """
-    if incremental_days is not None:
-        query = ranked_query + """
-            , bounded_bars AS (
-                SELECT *, ROW_NUMBER() OVER (
-                    PARTITION BY ticker ORDER BY date DESC
-                ) AS history_rank
-                FROM selected_bars
-            )
-            SELECT ticker, date, open, high, low, close, adjusted_close, volume, vwap
-            FROM bounded_bars
-            WHERE history_rank <= ?
-            ORDER BY ticker, date
-        """
-        params = (*params, max(260, int(history_rows)))
-    else:
-        query = ranked_query + """
-            SELECT ticker, date, open, high, low, close, adjusted_close, volume, vwap
-            FROM selected_bars
-            ORDER BY ticker, date
-        """
-    with connect(db_path) as conn:
-        bars = pd.read_sql_query(query, conn, params=params)
-    if bars.empty:
-        return 0
-
-    indicators = compute_indicators(bars)
-    if incremental_days is not None and not indicators.empty:
-        latest_date = pd.to_datetime(indicators["date"]).max()
-        cutoff = latest_date - pd.Timedelta(days=max(1, int(incremental_days)))
-        indicators = indicators.loc[pd.to_datetime(indicators["date"]) >= cutoff].copy()
-    columns = [
-        "ticker", "date", "close", "adjusted_close", "dollar_volume",
-        "return_1d", "return_5d", "return_21d", "return_63d", "return_126d", "return_252d",
-        "sma_20", "sma_50", "sma_150", "sma_200", "ema_20", "rsi_14",
-        "macd_line", "macd_signal", "macd_hist", "obv", "atr_14", "atr_pct_14",
-        "mom_10", "mom_20", "mom_63", "mom_126", "mom_252",
-        "rel_volume_20", "range_pct", "close_position_in_range",
-        "adjustment_factor", "price_basis",
-        "stoch_k_14_3_3", "stoch_d_14_3_3",
-    ]
-    records = [tuple(None if pd.isna(v) else v for v in row) for row in indicators[columns].to_numpy()]
-
-    placeholders = ",".join(["?"] * len(columns))
-    update_cols = ", ".join([f"{c}=excluded.{c}" for c in columns[2:]])
-    sql = f"""
-        INSERT INTO daily_indicators ({",".join(columns)})
-        VALUES ({placeholders})
-        ON CONFLICT(ticker, date) DO UPDATE SET
-            {update_cols},
-            computed_at=CURRENT_TIMESTAMP
-    """
-    with connect(db_path) as conn:
-        conn.executemany(sql, records)
-    return len(records)
-
-
 def summarize(db_path: str | Path) -> dict[str, int]:
     with connect(db_path) as conn:
         return {
             "assets": conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0],
             "assets_with_history": conn.execute("SELECT COUNT(*) FROM assets WHERE data_status = 'ok'").fetchone()[0],
             "daily_bars": conn.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0],
-            "daily_indicators": conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0],
             "quality_events": conn.execute("SELECT COUNT(*) FROM quality_events").fetchone()[0],
             "corporate_actions": conn.execute("SELECT COUNT(*) FROM corporate_actions").fetchone()[0],
             "universe_snapshots": conn.execute("SELECT COUNT(*) FROM universe_runs").fetchone()[0],
@@ -773,10 +681,8 @@ def generate_sample(db_path: str | Path) -> dict[str, int]:
 
     loaded_assets = load_assets(db_path, assets_csv)
     loaded_bars = load_daily_bars(db_path, bars_csv, source="sample")
-    loaded_indicators = compute_and_store_indicators(db_path, source="sample")
     return {
         "assets": loaded_assets,
         "daily_bars": loaded_bars,
-        "daily_indicators": loaded_indicators,
     }
 
