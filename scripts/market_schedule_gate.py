@@ -70,11 +70,10 @@ def _validate_manifest(calendar, manifest, current, target_session):
     if manifest.get("validation_status") != "ok" or manifest.get("validation_errors") != []:
         raise ValueError("published validation not successful")
     published = []
-    for key in ("latest_bar_date", "latest_indicator_date"):
+    date_keys = ("latest_bar_date",) if schema_version == 6 else ("latest_bar_date", "latest_indicator_date")
+    for key in date_keys:
         value = manifest[key]
         parsed = date.fromisoformat(value)
-        date_keys = ("latest_bar_date",) if schema_version == 6 else ("latest_bar_date", "latest_indicator_date")
-    for key in date_keys:
         if value != parsed.isoformat() or not calendar.is_session(pd.Timestamp(parsed)):
             raise ValueError("published date is not an XNYS session")
         if parsed > target_session.date():
@@ -130,9 +129,9 @@ def evaluate_update_window(
     close = pd.Timestamp(calendar.session_close(target_session)).to_pydatetime()
     elapsed = (current - close).total_seconds() / 60
     result.update(
-        target_session=target_session.date().isoformat(),
-        official_close_utc=close.isoformat(),
-        elapsed_minutes_after_close=round(elapsed, 2),
+        latest_bar_date=published[0].isoformat(),
+        latest_indicator_date=published[1].isoformat() if len(published) > 1 else None,
+        backlog_sessions=backlog,
     )
 
     if not force:
