@@ -91,6 +91,7 @@ def _prepare_verified_snapshot(database, manifest_path, parts_dir, output):
         raise ValueError('Original publication changed while preparing rollback')
     report = dict(status='verified_original_publication', observed_at=datetime.now(timezone.utc).isoformat(),
         original_source_commit=manifest.get('source_commit'), latest_bar_date=manifest['latest_bar_date'],
+        latest_indicator_date=manifest.get('latest_indicator_date'),
         original_database=expected_db,
         scope='Original database ZIP, manifest and identity only; no duplicate parts, credentials or unrelated files')
     with (output / 'rollback_inventory.json').open('x', encoding='utf-8') as stream:
