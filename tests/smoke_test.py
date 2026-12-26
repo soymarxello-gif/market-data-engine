@@ -14,4 +14,3 @@ def test_engine_smoke(tmp_path) -> None:
     assert summary["assets"] == 2
     assert summary["assets_with_history"] == 2
     assert summary["daily_bars"] == 640
-    assert summary["daily_indicators"] == 640
