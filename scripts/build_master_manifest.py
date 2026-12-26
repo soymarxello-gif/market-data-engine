@@ -41,7 +41,7 @@ def build_manifest(
 
     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
         scalar = lambda sql: conn.execute(sql).fetchone()[0]
-                latest_bar = scalar("SELECT MAX(date) FROM daily_bars")
+        latest_bar = scalar("SELECT MAX(date) FROM daily_bars")
         active_assets = scalar("SELECT COUNT(*) FROM assets WHERE is_active=1")
         latest_bar_assets = scalar(
             """SELECT COUNT(DISTINCT b.ticker)
