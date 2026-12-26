@@ -129,9 +129,9 @@ def evaluate_update_window(
     close = pd.Timestamp(calendar.session_close(target_session)).to_pydatetime()
     elapsed = (current - close).total_seconds() / 60
     result.update(
-        latest_bar_date=published[0].isoformat(),
-        latest_indicator_date=published[1].isoformat() if len(published) > 1 else None,
-        backlog_sessions=backlog,
+        target_session=target_session.date().isoformat(),
+        official_close_utc=close.isoformat(),
+        elapsed_minutes_after_close=round(elapsed, 2),
     )
 
     if not force:
@@ -151,7 +151,7 @@ def evaluate_update_window(
 
     result.update(
         latest_bar_date=published[0].isoformat(),
-        latest_indicator_date=published[1].isoformat(),
+        latest_indicator_date=published[1].isoformat() if len(published) > 1 else None,
         backlog_sessions=backlog,
     )
     if backlog > MAX_BACKLOG_SESSIONS or backlog_days > MAX_BACKLOG_CALENDAR_DAYS:
