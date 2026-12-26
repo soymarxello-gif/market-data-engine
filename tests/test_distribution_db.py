@@ -10,7 +10,7 @@ from scripts.build_distribution_db import build_distribution_database
 from scripts.validate_market_db import validate
 
 
-def test_distribution_keeps_bars_and_prunes_only_old_indicators(tmp_path) -> None:
+def test_distribution_drops_indicators_and_keeps_bars(tmp_path) -> None:
     source = tmp_path / "source.db"
     output = tmp_path / "distribution.db"
     init_db(source)
@@ -27,41 +27,28 @@ def test_distribution_keeps_bars_and_prunes_only_old_indicators(tmp_path) -> Non
                 "VALUES('AAA',?,?,?,?,?,?,1000,'fixture')",
                 (day, 10, 11, 9, 10, 10),
             )
-            conn.execute(
-                "INSERT INTO daily_indicators(ticker,date,close,adjusted_close,price_basis) "
-                "VALUES('AAA',?,10,10,'adjusted_close')",
-                (day,),
-            )
         conn.commit()
 
-    result = build_distribution_database(source, output, indicator_retention_days=180)
+    result = build_distribution_database(source, output, retention_days=180)
 
     with sqlite3.connect(output) as conn:
         assert conn.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0] == 240
-        indicator_rows = conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0]
-        assert indicator_rows == 181
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "daily_indicators" not in tables
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    with sqlite3.connect(source) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM daily_indicators").fetchone()[0] == 240
-    assert result["indicator_rows_removed"] == 59
+    assert result["status"] == "PASS"
+    assert result["retention_days"] == 180
+    assert result["webull_option_rows_removed"] == 0
 
-    report, errors = validate(
-        output,
-        7,
-        [],
-        0.98,
-        0.95,
-        indicator_retention_days=180,
-        as_of_date=end,
-    )
+    report, errors = validate(output, 7, [], 0.98, 0.95, as_of_date=end)
     assert not errors
-    assert report["indicator_retention"]["mode"] == "BOUNDED_RECENT_HISTORY"
+    assert report["coverage"]["history_coverage"] == 1.0
 
 
-def test_distribution_rejects_unsafe_indicator_retention(tmp_path) -> None:
+def test_distribution_rejects_unsafe_retention(tmp_path) -> None:
     with pytest.raises(ValueError):
         build_distribution_database(
             tmp_path / "source.db",
             tmp_path / "distribution.db",
-            indicator_retention_days=30,
+            retention_days=30,
         )
