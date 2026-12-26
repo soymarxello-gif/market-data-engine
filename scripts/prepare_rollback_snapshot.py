@@ -1,4 +1,4 @@
-"""Verify and preserve the original publication (schema 4 or 5) before local update mutations."""
+"""Verify and preserve the original publication (schema 4, 5 or 6) before local update mutations."""
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
@@ -24,9 +24,9 @@ def _prepare_verified_snapshot(database, manifest_path, parts_dir, output):
     database, manifest_path, parts_dir, output = map(Path, (database, manifest_path, parts_dir, output))
     raw = manifest_path.read_bytes()
     manifest = json.loads(raw)
-    if (manifest.get('schema_version') not in (4, 5) or manifest.get('validation_status') != 'ok'
+    if (manifest.get('schema_version') not in (4, 5, 6) or manifest.get('validation_status') != 'ok'
             or manifest.get('validation_errors') != []):
-        raise ValueError('Rollback requires a successfully validated schema-4 or schema-5 publication')
+        raise ValueError('Rollback requires a successfully validated schema-4, schema-5 or schema-6 publication')
     expected_db = dict(size_bytes=manifest['database_size_bytes'], sha256=manifest['database_sha256'])
     wal = database.with_name(database.name + '-wal')
     if wal.exists() and wal.stat().st_size:
@@ -34,7 +34,10 @@ def _prepare_verified_snapshot(database, manifest_path, parts_dir, output):
     if file_identity(database) != expected_db:
         raise ValueError('Restored database does not match the original manifest')
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as connection:
-        for table, key in [('daily_bars', 'latest_bar_date'), ('daily_indicators', 'latest_indicator_date')]:
+        checks = [('daily_bars', 'latest_bar_date')]
+        if manifest.get('schema_version') != 6:
+            checks.append(('daily_indicators', 'latest_indicator_date'))
+        for table, key in checks:
             if connection.execute('SELECT MAX(date) FROM ' + table).fetchone()[0] != manifest[key]:
                 raise ValueError('Original database session differs from its manifest')
     parts = manifest['archive_parts']
@@ -88,7 +91,6 @@ def _prepare_verified_snapshot(database, manifest_path, parts_dir, output):
         raise ValueError('Original publication changed while preparing rollback')
     report = dict(status='verified_original_publication', observed_at=datetime.now(timezone.utc).isoformat(),
         original_source_commit=manifest.get('source_commit'), latest_bar_date=manifest['latest_bar_date'],
-        latest_indicator_date=manifest['latest_indicator_date'], files=copied,
         original_database=expected_db,
         scope='Original database ZIP, manifest and identity only; no duplicate parts, credentials or unrelated files')
     with (output / 'rollback_inventory.json').open('x', encoding='utf-8') as stream:
