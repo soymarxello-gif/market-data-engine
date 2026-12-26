@@ -19,7 +19,8 @@ def test_workflow_publishes_manifest_only_after_validated_snapshot() -> None:
     assert "us_market_5y.db.zip.part" in workflow
     assert "split -b 90M" in workflow
     assert "Build compact distribution database" in workflow
-    assert "--indicator-retention-days 180" in workflow
+    assert "--retention-days 180" in workflow
+    assert "Backfill only additive stochastic columns" not in workflow
     assert "--db distribution/us_market_5y.db" in workflow
     assert "--archive master_publish/us_market_5y.db.zip" in workflow
     assert "--archive-parts-glob" in workflow
