@@ -17,7 +17,6 @@ Estructura operativa mínima:
 us_market_5y/
   master/us_market_5y.db.zip.partNNN
   snapshots/
-    latest_market_snapshot.csv
     latest_webull_options_snapshot.csv
     latest_webull_futures_snapshot.csv
   manifests/
@@ -106,17 +105,20 @@ Actions > Update market data > Run workflow
 
 La primera ejecución puede tardar bastante porque reconstruye 5 años para todo
 el universo. Las ejecuciones siguientes descargan la DB desde Drive, refrescan
-el último tramo histórico, recalculan el solapamiento necesario de indicadores,
-validan cobertura y frescura y publican el master compacto de forma atómica.
-Si aparece un split nuevo se fuerza el refresco histórico y de indicadores.
+el último tramo histórico, validan cobertura y frescura de barras y publican el
+master compacto de forma atómica. Si aparece un split nuevo se fuerza el
+refresco histórico.
+
+MDE no calcula indicadores: los indicadores técnicos (RSI, SMA, EMA, MACD
+diario y semanal, etc.) los calcula Analista a partir de las barras publicadas.
 
 La publicación se detiene si falla integridad, calidad, cobertura o cualquiera
-de los snapshots consultables. El manifiesto se publica al final e incluye la
-sección `query_exports` con nombre, checksum y tamaño de cada CSV. Los CSV usan
-nombres estables; durante la subida puede existir una diferencia temporal entre
-los bytes y los hashes del manifiesto anterior. El consumidor debe rechazar esa
-mezcla y reintentar; no se garantiza disponibilidad continua de la generación
-anterior.
+de los snapshots consultables. El manifiesto (`schema_version = 6`) se publica
+al final e incluye la sección `query_exports` con nombre, checksum y tamaño de
+cada CSV. Los CSV usan nombres estables; durante la subida puede existir una
+diferencia temporal entre los bytes y los hashes del manifiesto anterior. El
+consumidor debe rechazar esa mezcla y reintentar; no se garantiza
+disponibilidad continua de la generación anterior.
 
 ## Probar el OAuth de escritura localmente
 
@@ -198,17 +200,18 @@ manifiesto publicado.
 
 ## Snapshots consultables
 
-Además del master comprimido se publican tres CSV con nombres estables en la
+Además del master comprimido se publican dos CSV con nombres estables en la
 subcarpeta `snapshots/`:
 
 ```text
-latest_market_snapshot.csv
 latest_webull_options_snapshot.csv
 latest_webull_futures_snapshot.csv
 ```
 
-Se generan con `scripts/build_query_snapshots.py` desde la base de distribución
-validada y el manifiesto publica sus checksums en `query_exports`.
+Se generan con `scripts/build_query_snapshots.py` (`schema_version = 2`) desde
+la base de distribución validada y el manifiesto publica sus checksums en
+`query_exports`. El antiguo `latest_market_snapshot.csv` (que contenía
+indicadores) está discontinuado: los indicadores los calcula Analista.
 
 ## Horario
 
