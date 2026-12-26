@@ -1,6 +1,6 @@
 # US Market Data Engine
 
-Base local para construir y actualizar diariamente un universo de acciones comunes y ADRs US-listed con market cap mayor o igual a USD 2.5B, usando 5 años de barras diarias y features técnicos para swing trading long. La moneda informada se conserva como metadata y no bloquea la descarga.
+Base local para construir y actualizar diariamente un universo de acciones comunes y ADRs US-listed con market cap mayor o igual a USD 2.5B, usando 5 años de barras diarias. La moneda informada se conserva como metadata y no bloquea la descarga. MDE publica datos filtrados; los indicadores y features técnicos los calcula Analista.
 
 ## Objetivo
 
@@ -13,9 +13,14 @@ Este módulo separa la base histórica cruda de las vistas operativas:
 - `universe_runs` / `universe_snapshots`: universo reproducible por fecha.
 - `corporate_actions`: splits y dividendos observados en Yahoo.
 
-El precio bruto se conserva para volumen monetario. Si una
-fuente no ofrece ajuste verificable, la fila queda marcada como
-`raw_close_fallback` y la validación lo declara.
+El motor **no calcula ni publica indicadores**: la tabla `daily_indicators`
+fue retirada. Los indicadores técnicos (RSI, SMA, EMA, MACD diario y semanal,
+OBV, ATR, momentum, relative volume, retornos, estocástico, `dollar_volume`,
+`adjustment_factor`) los calcula Analista a partir de las barras publicadas.
+
+El precio bruto (`close`) y el ajustado (`adjusted_close`) se conservan en
+`daily_bars`; el cálculo de indicadores sobre base ajustada es responsabilidad
+de Analista.
 
 Los errores OHLCV bloqueantes se registran, pero el lote no se persiste.
 
@@ -70,9 +75,9 @@ python scripts/validate_market_db.py --db ./data/sectors/us_market_5y_sector_Tec
 
 La salida termina con `"status": "ok"` cuando no hay errores bloqueantes.
 La validación exige por defecto 98% de cobertura histórica y 95% de cobertura
-fresca entre los activos activos; una base parcial ya no puede aprobar.
-Market Data Engine entrega datos filtrados, los indicadores los calcula Analista.
-
+fresca de **barras** entre los activos activos; una base parcial ya no puede
+aprobar. Market Data Engine entrega datos filtrados, los indicadores los
+calcula Analista.
 
 ## Uso en Windows con Google Drive
 
@@ -105,16 +110,8 @@ Test-Path $manifest
 `Test-Path` debe devolver `True`. Analista reconstruye y valida una copia SQLite
 local desde las partes comprimidas; no consulta el archivo remoto directamente.
 
-Consulta resumen, rotación y candidatos:
-
-```powershell
-python scripts\query_market_db.py --db $db --mode summary
-python scripts\query_market_db.py --db $db --mode sectors --limit 20
-python scripts\query_market_db.py --db $db --mode candidates --limit 50
-python scripts\query_market_db.py --db $db --mode references --limit 50
-python scripts\query_market_db.py --db $db --mode webull-options --tickers XLK,SOXX,XLI
-python scripts\query_market_db.py --db $db --mode webull-futures
-```
+Las consultas de resumen, rotación y candidatos (que dependen de indicadores)
+corresponden a Analista; MDE ya no incluye `scripts/query_market_db.py`.
 
 ## Contexto Webull compartido
 
@@ -134,22 +131,6 @@ No se almacenan claves, cadenas completas históricas ni funciones de envío de
 órdenes. Las credenciales se inyectan mediante `WEBULL_APP_KEY` y
 `WEBULL_APP_SECRET`; en GitHub deben existir sólo como Secrets.
 
-Exporta candidatos a CSV:
-
-```powershell
-New-Item -ItemType Directory -Force .\tmp
-python scripts\query_market_db.py --db $db --mode candidates --limit 100 --csv-out .\tmp\candidates.csv
-python scripts\query_market_db.py --db $db --mode candidates --limit 100 --allow-negative-macd-hist --csv-out .\tmp\candidates_flexible.csv
-```
-
-Abre el CSV desde PowerShell:
-
-```powershell
-Invoke-Item .\tmp\candidates.csv
-```
-
-Si PowerShell muestra `argument --db: expected one argument`, la variable `$db` no está definida en esa sesión. Vuelve a ejecutar la asignación de `$db` o usa la ruta completa después de `--db`.
-
 Para usar CSV reales:
 
 ```bash
@@ -160,7 +141,7 @@ PYTHONPATH=src python -m market_data_engine.cli load-bars --db ./market_data.db 
 
 ## Snapshots consultables
 
-Además del master comprimido, la publicación genera tres CSV consultables con
+Además del master comprimido, la publicación genera dos CSV consultables con
 nombres estables:
 
 - `latest_webull_options_snapshot.csv`: contexto de opciones Webull para los
@@ -168,15 +149,17 @@ nombres estables:
 - `latest_webull_futures_snapshot.csv`: último snapshot de futuros de
   referencia.
 
-Se generan con `scripts/build_query_snapshots.py` desde la base de distribución
-validada. La generación falla si el snapshot de mercado tiene filas con OHLCV
-incoherente o no finito, tickers duplicados, activos activos sin representar, o
-si falta la razón (`notes`) en filas fallidas de opciones/futuros.
+Se generan con `scripts/build_query_snapshots.py` (`schema_version = 2`) desde
+la base de distribución validada. La generación falla si hay duplicados en
+opciones/futuros o si falta la razón (`notes`) en filas fallidas.
 
-El manifiesto maestro publica la sección `query_exports` con `file`,
-`schema_version`, `rows`, `latest_date`, `size_bytes` y `sha256` de cada CSV.
-Los consumidores deben validar el checksum antes de usarlos y usar siempre los
-nombres estables.
+El antiguo `latest_market_snapshot.csv` (que contenía indicadores) está
+discontinuado: los indicadores los calcula Analista.
+
+El manifiesto maestro (`schema_version = 6`) publica la sección `query_exports`
+con `file`, `schema_version`, `rows`, `latest_date`, `size_bytes` y `sha256` de
+cada CSV. Los consumidores deben validar el checksum antes de usarlos y usar
+siempre los nombres estables.
 
 ## Formatos CSV esperados
 
