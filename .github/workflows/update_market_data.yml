@@ -199,14 +199,6 @@ jobs:
             --retention-days 180 \
             --report reports/webull_context.json
 
-      - name: Backfill only additive stochastic columns
-        env:
-          PYTHONPATH: src
-        run: |
-          set -o pipefail
-          mkdir -p logs
-          python scripts/backfill_stochastic.py --db data/us_market_5y.db 2>&1 | tee -a logs/update.log
-
       - name: Validate updated market database
         run: |
           set -o pipefail
@@ -215,30 +207,27 @@ jobs:
             --db data/us_market_5y.db \
             --max-stale-days 7 \
             --min-history-coverage 0.98 \
-            --min-latest-coverage 0.95 \
-            --indicator-retention-days 180 | tee reports/master_validation.json
-
+            --min-latest-coverage 0.95 | tee reports/master_validation.json
+            
       - name: Build compact distribution database
         run: |
           python scripts/build_distribution_db.py \
             --source data/us_market_5y.db \
             --out distribution/us_market_5y.db \
-            --indicator-retention-days 180 \
+            --retention-days 180 \
             --report reports/distribution_build.json
           python scripts/validate_market_db.py \
             --db distribution/us_market_5y.db \
             --max-stale-days 7 \
             --min-history-coverage 0.98 \
-            --min-latest-coverage 0.95 \
-            --indicator-retention-days 180 | tee reports/distribution_validation.json
+            --min-latest-coverage 0.95 | tee reports/distribution_validation.json
 
       - name: Build and validate query snapshots
         run: |
           python scripts/build_query_snapshots.py \
             --db distribution/us_market_5y.db \
             --out-dir snapshots \
-            --report reports/query_exports.json \
-            --max-market-size-bytes 26214400
+            --report reports/query_exports.json
 
       - name: Prepare compressed master
         run: |
@@ -256,7 +245,6 @@ jobs:
             --archive-parts-glob "master_publish/us_market_5y.db.zip.part*" \
             --validation-json reports/distribution_validation.json \
             --query-exports-report reports/query_exports.json \
-            --indicator-retention-days 180 \
             --out reports/master_manifest.json
 
       - name: Require target session before any publication

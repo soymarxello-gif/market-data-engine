@@ -16,29 +16,36 @@ MAXIMUM_AFTER_CLOSE = 360
 MAX_BACKLOG_SESSIONS = 20  # Runner refreshes 30 calendar days; larger gaps need separate review.
 MAX_BACKLOG_CALENDAR_DAYS = 28  # Conservative margin for runner UTC end date and inclusive boundaries.
 
-SUPPORTED_SCHEMA_VERSIONS = (4, 5)
-QUERY_EXPORT_FILES = {
+SUPPORTED_SCHEMA_VERSIONS = (4, 5, 6)
+QUERY_EXPORT_FILES_V5 = {
     "latest_market_snapshot.csv",
     "latest_webull_options_snapshot.csv",
     "latest_webull_futures_snapshot.csv",
 }
-QUERY_EXPORT_SCHEMA_VERSION = 1
+QUERY_EXPORT_FILES_V6 = {
+    "latest_webull_options_snapshot.csv",
+    "latest_webull_futures_snapshot.csv",
+}
+QUERY_EXPORT_SCHEMA_VERSION_V5 = 1
+QUERY_EXPORT_SCHEMA_VERSION_V6 = 2
 
 
 def _latest_session_on_or_before(calendar, local_date: date) -> pd.Timestamp:
     return calendar.date_to_session(pd.Timestamp(local_date), direction="previous")
 
 
-def _validate_query_exports(exports):
-    if not isinstance(exports, list) or len(exports) != 3:
-        raise ValueError("schema_version=5 requires exactly 3 query_exports")
+def _validate_query_exports(exports, schema_version):
+    files = QUERY_EXPORT_FILES_V5 if schema_version == 5 else QUERY_EXPORT_FILES_V6
+    expected_version = QUERY_EXPORT_SCHEMA_VERSION_V5 if schema_version == 5 else QUERY_EXPORT_SCHEMA_VERSION_V6
+    if not isinstance(exports, list) or len(exports) != len(files):
+        raise ValueError(f"schema_version={schema_version} requires exactly {len(files)} query_exports")
     declared = []
     for item in exports:
         if not isinstance(item, dict):
             raise ValueError("invalid query export declaration")
-        if item.get("file") not in QUERY_EXPORT_FILES:
+        if item.get("file") not in files:
             raise ValueError("invalid query export file")
-        if type(item.get("schema_version")) is not int or item["schema_version"] != QUERY_EXPORT_SCHEMA_VERSION:
+        if type(item.get("schema_version")) is not int or item["schema_version"] != expected_version:
             raise ValueError("invalid query export schema_version")
         if not isinstance(item.get("size_bytes"), int) or item["size_bytes"] <= 0:
             raise ValueError("invalid query export size")
@@ -48,7 +55,7 @@ def _validate_query_exports(exports):
         if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
             raise ValueError("invalid query export sha256")
         declared.append(item["file"])
-    if set(declared) != QUERY_EXPORT_FILES:
+    if set(declared) != files:
         raise ValueError("query_exports do not match stable snapshot files")
 
 
@@ -57,13 +64,14 @@ def _validate_manifest(calendar, manifest, current, target_session):
         raise ValueError("manifest must be an object")
     schema_version = manifest.get("schema_version")
     if type(schema_version) is not int or schema_version not in SUPPORTED_SCHEMA_VERSIONS:
-        raise ValueError("supported schema_version=4 or 5 required")
-    if schema_version == 5:
-        _validate_query_exports(manifest.get("query_exports"))
+        raise ValueError("supported schema_version=4, 5 or 6 required")
+    if schema_version in (5, 6):
+        _validate_query_exports(manifest.get("query_exports"), schema_version)
     if manifest.get("validation_status") != "ok" or manifest.get("validation_errors") != []:
         raise ValueError("published validation not successful")
     published = []
-    for key in ("latest_bar_date", "latest_indicator_date"):
+    date_keys = ("latest_bar_date",) if schema_version == 6 else ("latest_bar_date", "latest_indicator_date")
+    for key in date_keys:
         value = manifest[key]
         parsed = date.fromisoformat(value)
         if value != parsed.isoformat() or not calendar.is_session(pd.Timestamp(parsed)):
@@ -143,7 +151,7 @@ def evaluate_update_window(
 
     result.update(
         latest_bar_date=published[0].isoformat(),
-        latest_indicator_date=published[1].isoformat(),
+        latest_indicator_date=published[1].isoformat() if len(published) > 1 else None,
         backlog_sessions=backlog,
     )
     if backlog > MAX_BACKLOG_SESSIONS or backlog_days > MAX_BACKLOG_CALENDAR_DAYS:

@@ -52,20 +52,20 @@ gate para que pase:
 - `scripts/market_schedule_gate.py` y `scripts/verify_publication_target.py`
   son intocables: sus comprobaciones forman parte del contrato de publicación.
 - Umbral de cobertura: `scripts/verify_publication_target.py` exige
-  `latest_coverage` entre `0.95` y `1`. En la CI,
-  `scripts/validate_market_db.py` se ejecuta con
+  `latest_coverage` (cobertura de **barras**: `latest_bar_assets / active_assets`)
+  entre `0.95` y `1`. En la CI, `scripts/validate_market_db.py` se ejecuta con
   `--min-history-coverage 0.98 --min-latest-coverage 0.95`.
 - Otros gates reales que ejecuta la CI y que tampoco se relajan:
-  - `scripts/validate_market_db.py`: `--max-stale-days 7`,
-    `--indicator-retention-days 180`, `PRAGMA integrity_check` igual a `ok`,
-    tablas y columnas requeridas presentes, coberturas 0.98/0.95, cero filas
-    OHLCV malas, cero barras sin fila de indicador, 11 ETF sectoriales,
-    al menos 10 ETF industriales y Webull en modo `READ_ONLY`.
-  - `scripts/build_query_snapshots.py`: filas de mercado igual a activos
-    activos, sin tickers duplicados, sin OHLCV inválido/no finito, 11 ETF
-    sectoriales y 14 ETF industriales, tamaño máximo del snapshot de mercado
-    de 26214400 bytes (25 MiB), sin duplicados en opciones/futuros y filas
-    fallidas con `notes`.
+  - `scripts/validate_market_db.py`: `--max-stale-days 7`, `PRAGMA
+    integrity_check` igual a `ok`, tablas y columnas requeridas presentes,
+    coberturas de historia 0.98 y de frescura 0.95 sobre barras, cero filas
+    OHLCV malas, 11 ETF sectoriales, al menos 10 ETF industriales y Webull en
+    modo `READ_ONLY`. `daily_indicators` ya no es una tabla requerida.
+  - `scripts/build_query_snapshots.py`: publica solo los 2 snapshots Webull
+    (`latest_webull_options_snapshot.csv` y
+    `latest_webull_futures_snapshot.csv`, ambos `schema_version=2`); sin
+    duplicados en opciones/futuros y filas fallidas con `notes`. El
+    `latest_market_snapshot.csv` está discontinuado.
   - Orden de publicación: validar antes de construir la distribución, ejecutar
     `scripts/verify_publication_target.py` antes de cualquier subida y publicar
     `master_manifest.json` al final.
@@ -83,16 +83,28 @@ no los hagas por tu cuenta:
   `query_exports`.
 - `query_exports`: nombres de archivo estables, `schema_version`, `rows`,
   `latest_date`, `size_bytes` y `sha256`.
-- Esquema de los snapshots CSV estables (`latest_market_snapshot.csv`,
-  `latest_webull_options_snapshot.csv`, `latest_webull_futures_snapshot.csv`)
-  y su `SCHEMA_VERSION`.
+- Esquema de los snapshots CSV estables (`latest_webull_options_snapshot.csv`
+  y `latest_webull_futures_snapshot.csv`) y su `SCHEMA_VERSION`.
 - Los consumidores validan checksums y usan los nombres estables; no rompas
   ese contrato.
 
+Contrato vigente (aprobado): `master_manifest.json` usa `schema_version = 6`
+y ya no incluye campos de indicadores (`latest_indicator_date`,
+`daily_indicators`, `latest_indicator_assets`, `indicator_retention_days`,
+`historical_indicators_recomputable`). `query_exports` declara exactamente 2
+archivos (`latest_webull_options_snapshot.csv` y
+`latest_webull_futures_snapshot.csv`), ambos con `schema_version = 2`; el
+`latest_market_snapshot.csv` fue discontinuado. La cobertura de frescura
+(`latest_coverage`) se calcula sobre barras (`latest_bar_assets / active_assets`)
+y debe ser >= 0.95; la cobertura de historia >= 0.98. Los indicadores técnicos
+son responsabilidad de Analista, no de MDE.
+
 Nota resuelta (con aprobación humana): `scripts/market_schedule_gate.py`
-acepta `schema_version` 4 (transición) y 5. Para `schema_version=5` valida
+acepta `schema_version` 4 (transición), 5 y 6. Para `schema_version=5` valida
 `query_exports` (3 snapshots estables con `schema_version=1`, `sha256`,
-`size_bytes` y `rows`) sin relajar el resto de comprobaciones del gate.
+`size_bytes` y `rows`); para `schema_version=6` valida 2 snapshots
+(`latest_webull_options_snapshot.csv`, `latest_webull_futures_snapshot.csv`)
+con `schema_version=2`, sin relajar el resto de comprobaciones del gate.
 
 ## Workflows y `.github`
 
@@ -146,14 +158,15 @@ Pasos críticos:
 2. `update`: instala dependencias y ejecuta `python -m pytest -q`.
 3. Descarga y valida el master comprimido; conserva un rollback con
    `scripts/prepare_rollback_snapshot.py`.
-4. Actualiza la base (`scripts/run_daily_update.py`), el contexto Webull
-   (`scripts/update_webull_context.py`) y las columnas estocásticas aditivas
-   (`scripts/backfill_stochastic.py`).
+4. Actualiza la base (`scripts/run_daily_update.py`) y el contexto Webull
+   (`scripts/update_webull_context.py`). Los indicadores ya no se calculan en
+   MDE.
 5. Valida la base actualizada (`scripts/validate_market_db.py`) con coberturas
-   0.98/0.95, `--max-stale-days 7` y `--indicator-retention-days 180`.
-6. Construye la base de distribución (`scripts/build_distribution_db.py`) y la
-   vuelve a validar.
-7. Genera y valida los snapshots CSV (`scripts/build_query_snapshots.py`).
+   0.98/0.95 sobre barras y `--max-stale-days 7`.
+6. Construye la base de distribución (`scripts/build_distribution_db.py`), que
+   elimina cualquier tabla `daily_indicators` y aplica `--retention-days 180`
+   solo al contexto Webull, y la vuelve a validar.
+7. Genera y valida los 2 snapshots CSV Webull (`scripts/build_query_snapshots.py`).
 8. Prepara el master comprimido (zip + `split -b 90M`), genera
    `master_manifest.json` (`scripts/build_master_manifest.py`) y verifica el
    target con `scripts/verify_publication_target.py`.

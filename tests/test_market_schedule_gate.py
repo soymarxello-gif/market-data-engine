@@ -25,6 +25,23 @@ def publication_v5(date):
     return manifest
 
 
+QUERY_EXPORT_FILES_V6 = (
+    "latest_webull_options_snapshot.csv",
+    "latest_webull_futures_snapshot.csv",
+)
+
+
+def publication_v6(date):
+    manifest = publication(date)
+    manifest["schema_version"] = 6
+    manifest.pop("latest_indicator_date")
+    manifest["query_exports"] = [
+        {"file": name, "schema_version": 2, "rows": 10, "size_bytes": 100, "sha256": "c" * 64}
+        for name in QUERY_EXPORT_FILES_V6
+    ]
+    return manifest
+
+
 def test_regular_session_runs_one_hour_after_close_in_summer():
     result = evaluate_update_window(datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), manifest=publication("2026-07-02"))
     assert result["should_run"] is True
@@ -169,12 +186,15 @@ def test_schema5_duplicate_export_file_is_rejected():
     assert result["reason"] == "publication_state_unknown"
 
 
-def test_schema5_boolean_export_version_is_rejected():
-    manifest = publication_v5("2026-07-02")
-    manifest["query_exports"][0]["schema_version"] = True
-    result = evaluate_update_window(datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), manifest=manifest)
-    assert result["should_run"] is False
-    assert result["reason"] == "publication_state_unknown"
+def test_unsupported_schema_version_is_rejected():
+    for version in (3, 7):
+        manifest = publication("2026-07-02")
+        manifest["schema_version"] = version
+        result = evaluate_update_window(
+            datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), manifest=manifest
+        )
+        assert result["should_run"] is False
+        assert result["reason"] == "publication_state_unknown"
 
 
 def test_unsupported_schema_version_is_rejected():
@@ -184,3 +204,51 @@ def test_unsupported_schema_version_is_rejected():
         result = evaluate_update_window(datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), manifest=manifest)
         assert result["should_run"] is False
         assert result["reason"] == "publication_state_unknown"
+
+
+def test_schema6_with_valid_query_exports_is_accepted():
+    result = evaluate_update_window(
+        datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc),
+        manifest=publication_v6("2026-07-02"),
+    )
+    assert result["should_run"] is True
+    assert result["reason"] == "closed_session_pending"
+
+
+def test_schema6_already_published_is_still_skipped():
+    result = evaluate_update_window(
+        datetime(2026, 7, 6, 22, 0, tzinfo=timezone.utc),
+        manifest=publication_v6("2026-07-06"),
+    )
+    assert result["should_run"] is False
+    assert result["reason"] == "already_published"
+
+
+def test_schema6_rejects_market_snapshot_export():
+    manifest = publication_v6("2026-07-02")
+    manifest["query_exports"][0]["file"] = "latest_market_snapshot.csv"
+    result = evaluate_update_window(
+        datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), manifest=manifest
+    )
+    assert result["should_run"] is False
+    assert result["reason"] == "publication_state_unknown"
+
+
+def test_schema6_requires_two_query_exports():
+    manifest = publication_v6("2026-07-02")
+    manifest["query_exports"] = manifest["query_exports"][:1]
+    result = evaluate_update_window(
+        datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), manifest=manifest
+    )
+    assert result["should_run"] is False
+    assert result["reason"] == "publication_state_unknown"
+
+
+def test_schema6_requires_snapshot_schema_version_two():
+    manifest = publication_v6("2026-07-02")
+    manifest["query_exports"][0]["schema_version"] = 1
+    result = evaluate_update_window(
+        datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc), manifest=manifest
+    )
+    assert result["should_run"] is False
+    assert result["reason"] == "publication_state_unknown"

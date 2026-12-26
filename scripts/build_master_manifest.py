@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def sha256(path: Path) -> str:
@@ -26,7 +26,6 @@ def build_manifest(
     validation_path: Path | None = None,
     archive_path: Path | None = None,
     archive_parts: list[Path] | None = None,
-    indicator_retention_days: int | None = None,
     query_exports_report: Path | None = None,
 ) -> dict:
     validation: dict = {}
@@ -43,14 +42,13 @@ def build_manifest(
     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
         scalar = lambda sql: conn.execute(sql).fetchone()[0]
         latest_bar = scalar("SELECT MAX(date) FROM daily_bars")
-        latest_indicator = scalar("SELECT MAX(date) FROM daily_indicators")
         active_assets = scalar("SELECT COUNT(*) FROM assets WHERE is_active=1")
-        latest_assets = scalar(
-            """SELECT COUNT(DISTINCT i.ticker)
-               FROM daily_indicators i
-               JOIN assets a ON a.ticker=i.ticker
+        latest_bar_assets = scalar(
+            """SELECT COUNT(DISTINCT b.ticker)
+               FROM daily_bars b
+               JOIN assets a ON a.ticker=b.ticker
                WHERE a.is_active=1
-                 AND i.date=(SELECT MAX(date) FROM daily_indicators)"""
+                 AND b.date=(SELECT MAX(date) FROM daily_bars)"""
         )
         payload = {
             "schema_version": SCHEMA_VERSION,
@@ -60,7 +58,6 @@ def build_manifest(
             "database_size_bytes": db_path.stat().st_size,
             "database_sha256": sha256(db_path),
             "latest_bar_date": latest_bar,
-            "latest_indicator_date": latest_indicator,
             "assets": scalar("SELECT COUNT(*) FROM assets"),
             "active_assets": active_assets,
             "assets_with_history": scalar(
@@ -71,15 +68,14 @@ def build_manifest(
                   AND EXISTS (SELECT 1 FROM daily_bars b WHERE b.ticker=a.ticker)
                 """
             ),
-            "latest_indicator_assets": latest_assets,
-            "latest_coverage": round(latest_assets / active_assets, 6) if active_assets else 1.0,
+            "latest_bar_assets": latest_bar_assets,
+            "latest_coverage": round(latest_bar_assets / active_assets, 6) if active_assets else 1.0,
             "daily_bars": scalar("SELECT COUNT(*) FROM daily_bars"),
-            "daily_indicators": scalar("SELECT COUNT(*) FROM daily_indicators"),
-            "earliest_indicator_date": scalar("SELECT MIN(date) FROM daily_indicators"),
             "sectors": scalar("SELECT COUNT(DISTINCT sector) FROM assets WHERE sector IS NOT NULL"),
             "validation_status": validation.get("status", "unknown"),
             "validation_errors": validation.get("errors", []),
             "validation_warnings": validation.get("warnings", []),
+            "distribution_profile": "ANALISTA_READ_ONLY_V1",
             "query_exports": query_exports,
         }
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -121,12 +117,6 @@ def build_manifest(
                 }
                 for part in sorted(archive_parts)
             ]
-        if indicator_retention_days is not None:
-            payload.update(
-                distribution_profile="ANALISTA_READ_ONLY_V1",
-                indicator_retention_days=indicator_retention_days,
-                historical_indicators_recomputable=True,
-            )
     return payload
 
 
@@ -136,7 +126,6 @@ def main() -> None:
     parser.add_argument("--validation-json")
     parser.add_argument("--archive")
     parser.add_argument("--archive-parts-glob")
-    parser.add_argument("--indicator-retention-days", type=int)
     parser.add_argument("--query-exports-report")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
@@ -149,7 +138,6 @@ def main() -> None:
         [Path(path) for path in glob.glob(args.archive_parts_glob)]
         if args.archive_parts_glob
         else None,
-        args.indicator_retention_days,
         Path(args.query_exports_report) if args.query_exports_report else None,
     )
     output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
