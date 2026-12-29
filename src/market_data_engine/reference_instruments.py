@@ -6,6 +6,9 @@ import sqlite3
 # Bounded universe: Yahoo remains primary for OHLCV; Webull adds context only.
 REFERENCE_INSTRUMENTS = (
     ("SPY", "SPDR S&P 500 ETF Trust", "SECTOR_ETF", "Miscellaneous", None, 1),
+    ("QQQ", "Invesco QQQ Trust", "INDEX_ETF", None, "US Equity Index ETF", 1),
+    ("IWM", "iShares Russell 2000 ETF", "INDEX_ETF", None, "US Equity Index ETF", 1),
+    ("XHS", "SPDR S&P Health Care Services ETF", "INDUSTRY_ETF", "Health Services", "Health Care Services", 1),
     ("XLB", "Materials Select Sector SPDR", "SECTOR_ETF", "Process Industries", None, 1),
     ("XLC", "Communication Services Select Sector SPDR", "SECTOR_ETF", "Communications", None, 1),
     ("XLE", "Energy Select Sector SPDR", "SECTOR_ETF", "Energy Minerals", None, 1),
@@ -58,7 +61,7 @@ def seed_reference_instruments(conn: sqlite3.Connection) -> int:
 
 
 def seed_reference_assets(conn: sqlite3.Connection) -> int:
-    etfs = [row for row in REFERENCE_INSTRUMENTS if row[2] in {"SECTOR_ETF", "INDUSTRY_ETF"}]
+        etfs = [row for row in REFERENCE_INSTRUMENTS if row[2] in {"SECTOR_ETF", "INDUSTRY_ETF", "INDEX_ETF"}]
     conn.executemany(
         """
         INSERT INTO assets(
