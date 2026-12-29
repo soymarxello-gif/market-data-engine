@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "Forzar ejecución manual: ignora la ventana horaria, permite días no bursátiles y reejecuta aunque ya esté publicado (solo pruebas manuales)"
+        description: "Ejecución manual a demanda (por defecto sí): ignora ventana horaria, día no bursátil y el guard de 'ya publicado'. Poné false para respetar el gate."
         type: boolean
         required: false
-        default: false
+        default: true
       recover:
         description: "Modo de recuperación manual: si la base descargada no coincide con el manifiesto publicado, registrar warning y continuar con la base descargada para re-publicar un estado consistente (solo workflow_dispatch)"
         type: boolean
