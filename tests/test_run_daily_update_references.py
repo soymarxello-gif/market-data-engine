@@ -23,3 +23,16 @@ def test_reference_etfs_receive_full_warmup_only_when_needed(tmp_path) -> None:
         )
     assert "XLK" not in reference_assets_needing_history(db)
     assert "XLI" in reference_assets_needing_history(db)
+
+
+def test_index_reference_etfs_seed_as_reference_assets_and_need_history(tmp_path) -> None:
+    db = tmp_path / "market.db"
+    init_db(db)
+    with connect(db) as conn:
+        seed_reference_assets(conn)
+        tickers = {
+            row[0]
+            for row in conn.execute("SELECT ticker FROM assets WHERE universe_source = 'reference_etf'")
+        }
+    assert {"QQQ", "IWM", "XHS"} <= tickers
+    assert "QQQ" in reference_assets_needing_history(db)
