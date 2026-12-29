@@ -114,6 +114,29 @@ def test_force_allows_rerun_when_already_published():
     assert result["reason"] == "forced_manual_dispatch"
 
 
+def test_force_during_open_session_targets_last_completed_session():
+    result = evaluate_update_window(
+        datetime(2026, 7, 6, 15, 0, tzinfo=timezone.utc), manifest=publication("2026-07-02"), force=True
+    )
+    assert result["should_run"] is True
+    assert result["reason"] == "forced_manual_dispatch"
+    assert result["target_session"] == "2026-07-02"
+
+
+def test_force_within_close_grace_targets_previous_session():
+    result = evaluate_update_window(
+        datetime(2026, 7, 6, 20, 10, tzinfo=timezone.utc), manifest=publication("2026-07-02"), force=True
+    )
+    assert result["target_session"] == "2026-07-02"
+
+
+def test_force_after_close_grace_targets_current_session():
+    result = evaluate_update_window(
+        datetime(2026, 7, 6, 20, 30, tzinfo=timezone.utc), manifest=publication("2026-07-02"), force=True
+    )
+    assert result["target_session"] == "2026-07-06"
+
+
 def test_without_force_blocks_if_already_published():
     result = evaluate_update_window(datetime(2026, 7, 6, 22, 0, tzinfo=timezone.utc), manifest=publication("2026-07-06"))
     assert result["should_run"] is False
