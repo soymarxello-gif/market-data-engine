@@ -35,7 +35,7 @@ def reference_assets_needing_history(db: Path, minimum_rows: int = 300) -> list[
             FROM reference_instruments r
             LEFT JOIN daily_bars b ON b.ticker=r.symbol
             WHERE r.is_active=1
-              AND r.reference_type IN ('SECTOR_ETF','INDUSTRY_ETF')
+              AND r.reference_type IN ('SECTOR_ETF','INDUSTRY_ETF','INDEX_ETF')
             GROUP BY r.symbol
             HAVING COUNT(DISTINCT b.date) < ?
             ORDER BY r.symbol
