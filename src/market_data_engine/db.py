@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS quality_events (
 CREATE TABLE IF NOT EXISTS reference_instruments (
     symbol TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    reference_type TEXT NOT NULL CHECK(reference_type IN ('SECTOR_ETF','INDUSTRY_ETF','FUTURES_REFERENCE')),
+    reference_type TEXT NOT NULL CHECK(reference_type IN ('SECTOR_ETF','INDUSTRY_ETF','INDEX_ETF','FUTURES_REFERENCE')),
     canonical_sector TEXT,
     industry_group TEXT,
     provider TEXT NOT NULL DEFAULT 'YAHOO',
@@ -222,4 +222,38 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition
     existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in existing:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def _migrate_reference_instruments_check(conn: sqlite3.Connection) -> None:
+    """Allow reference_type='INDEX_ETF' on databases created before it existed."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='reference_instruments'"
+    ).fetchone()
+    if row is None or "INDEX_ETF" in (row[0] or ""):
+        return
+    conn.executescript(
+        """
+        PRAGMA foreign_keys=OFF;
+        BEGIN;
+        CREATE TABLE reference_instruments_new (
+            symbol TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            reference_type TEXT NOT NULL CHECK(reference_type IN ('SECTOR_ETF','INDUSTRY_ETF','INDEX_ETF','FUTURES_REFERENCE')),
+            canonical_sector TEXT,
+            industry_group TEXT,
+            provider TEXT NOT NULL DEFAULT 'YAHOO',
+            options_enabled INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO reference_instruments_new
+            (symbol, name, reference_type, canonical_sector, industry_group, provider, options_enabled, is_active, updated_at)
+            SELECT symbol, name, reference_type, canonical_sector, industry_group, provider, options_enabled, is_active, updated_at
+            FROM reference_instruments;
+        DROP TABLE reference_instruments;
+        ALTER TABLE reference_instruments_new RENAME TO reference_instruments;
+        COMMIT;
+        PRAGMA foreign_keys=ON;
+        """
+    )
 
