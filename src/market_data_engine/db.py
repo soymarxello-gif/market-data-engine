@@ -209,9 +209,11 @@ def connect(db_path: str | Path) -> Iterator[sqlite3.Connection]:
 def init_db(db_path: str | Path) -> None:
     with connect(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate_reference_instruments_check(conn)
         from market_data_engine.reference_instruments import seed_reference_instruments
 
         seed_reference_instruments(conn)
+        ...
         _ensure_column(conn, "assets", "data_status", "TEXT DEFAULT 'unknown'")
         _ensure_column(conn, "assets", "universe_source", "TEXT")
         _ensure_column(conn, "assets", "historical_source", "TEXT")
