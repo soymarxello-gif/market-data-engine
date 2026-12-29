@@ -16,14 +16,15 @@ def test_reference_universe_is_seeded_and_bounded(tmp_path) -> None:
     init_db(db)
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM reference_instruments WHERE reference_type='SECTOR_ETF'").fetchone()[0] == 11
-        assert conn.execute("SELECT COUNT(*) FROM reference_instruments WHERE reference_type='INDUSTRY_ETF'").fetchone()[0] == 14
+        assert conn.execute("SELECT COUNT(*) FROM reference_instruments WHERE reference_type='INDUSTRY_ETF'").fetchone()[0] == 15
+        assert conn.execute("SELECT COUNT(*) FROM reference_instruments WHERE reference_type='INDEX_ETF'").fetchone()[0] == 2
         assert conn.execute("SELECT options_enabled FROM reference_instruments WHERE symbol='MESmain'").fetchone()[0] == 0
         assert conn.execute("SELECT provider FROM reference_instruments WHERE symbol='MESmain'").fetchone()[0] == "WEBULL_OPENAPI"
         assert conn.execute("SELECT COUNT(*) FROM assets WHERE ticker='MESmain'").fetchone()[0] == 0
     with connect(db) as conn:
-        assert seed_reference_assets(conn) == 25
+        assert seed_reference_assets(conn) == 28
     with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM assets WHERE universe_source='reference_etf'").fetchone()[0] == 25
+        assert conn.execute("SELECT COUNT(*) FROM assets WHERE universe_source='reference_etf'").fetchone()[0] == 28
 
 
 def test_option_aggregation_and_daily_upsert(tmp_path) -> None:
