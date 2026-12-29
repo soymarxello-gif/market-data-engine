@@ -127,6 +127,11 @@ def evaluate_update_window(
         else:
             target_session = session_today
     elif force:
+        # A forced manual dispatch may run on weekends/holidays. In that case
+        # the pending official session is the most recent completed one.
+        target_session = _latest_session_on_or_before(calendar, local_date)
+    else:
+        return dict(result, reason="not_a_market_session")
 
     close = pd.Timestamp(calendar.session_close(target_session)).to_pydatetime()
     elapsed = (current - close).total_seconds() / 60
