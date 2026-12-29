@@ -6,8 +6,10 @@ import sqlite3
 import pandas as pd
 
 from market_data_engine.db import init_db
-from market_data_engine.reference_instruments import seed_reference_assets
+from market_data_engine.reference_instruments import REFERENCE_INSTRUMENTS
 from scripts.build_query_snapshots import FUTURES_FILE, OPTIONS_FILE, build_snapshots, normalize_timestamp
+
+EXPECTED_OPTION_ROWS = sum(1 for row in REFERENCE_INSTRUMENTS if row[5] == 1)  # options_enabled
 
 
 def _fixture_db(path) -> None:
@@ -49,7 +51,7 @@ def test_build_query_snapshots_exports_webull_context_only(tmp_path) -> None:
     assert report["schema_version"] == 2
     assert {item["file"] for item in report["exports"]} == {OPTIONS_FILE, FUTURES_FILE}
     assert all(len(item["sha256"]) == 64 for item in report["exports"])
-    assert len(options) == 25
+    assert len(options) == EXPECTED_OPTION_ROWS
     assert options["underlying_symbol"].is_unique
     assert options.loc[options.underlying_symbol == "SPY", "data_status"].item() == "missing"
     assert futures.loc[futures.symbol == "MESmain", "data_status"].item() == "ok"
