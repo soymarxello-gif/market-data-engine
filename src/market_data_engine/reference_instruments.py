@@ -61,7 +61,7 @@ def seed_reference_instruments(conn: sqlite3.Connection) -> int:
 
 
 def seed_reference_assets(conn: sqlite3.Connection) -> int:
-        etfs = [row for row in REFERENCE_INSTRUMENTS if row[2] in {"SECTOR_ETF", "INDUSTRY_ETF", "INDEX_ETF"}]
+    etfs = [row for row in REFERENCE_INSTRUMENTS if row[2] in {"SECTOR_ETF", "INDUSTRY_ETF", "INDEX_ETF"}]
     conn.executemany(
         """
         INSERT INTO assets(
