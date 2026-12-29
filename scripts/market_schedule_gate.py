@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -118,13 +118,15 @@ def evaluate_update_window(
     result["market_date_et"] = local_date.isoformat()
 
     if calendar.is_session(pd.Timestamp(local_date)):
-        target_session = pd.Timestamp(local_date)
+        session_today = pd.Timestamp(local_date)
+        session_close = pd.Timestamp(calendar.session_close(session_today)).to_pydatetime()
+        if force and current < session_close + timedelta(minutes=20):
+            # Sesión en curso (o grace de cierre): la barra del día aún no es final
+            # (MDE la excluye: CLOSED_DAILY_ONLY). Objetivo = última sesión cerrada.
+            target_session = calendar.previous_session(session_today)
+        else:
+            target_session = session_today
     elif force:
-        # A forced manual dispatch may run on weekends/holidays. In that case
-        # the pending official session is the most recent completed one.
-        target_session = _latest_session_on_or_before(calendar, local_date)
-    else:
-        return dict(result, reason="not_a_market_session")
 
     close = pd.Timestamp(calendar.session_close(target_session)).to_pydatetime()
     elapsed = (current - close).total_seconds() / 60
