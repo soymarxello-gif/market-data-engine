@@ -265,20 +265,29 @@ jobs:
           GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
         run: |
           python - <<'PY'
-          import os
+          import hashlib, os
 
-          missing = [
-              name
-              for name in (
-                  "GOOGLE_OAUTH_CLIENT_ID",
-                  "GOOGLE_OAUTH_CLIENT_SECRET",
-                  "GOOGLE_OAUTH_REFRESH_TOKEN",
-              )
-              if not os.environ.get(name)
-          ]
+          names = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN")
+          missing = [name for name in names if not os.environ.get(name)]
           if missing:
               raise SystemExit("missing OAuth secrets: " + ", ".join(missing))
-          print("oauth upload credentials ok")
+          for name in names:
+              value = os.environ[name]
+              print(name, "len=", len(value), "sha256[:12]=", hashlib.sha256(value.encode()).hexdigest()[:12])
+
+          from google.auth.transport.requests import Request
+          from google.oauth2.credentials import Credentials
+
+          creds = Credentials(
+              None,
+              refresh_token=os.environ["GOOGLE_OAUTH_REFRESH_TOKEN"],
+              token_uri="https://oauth2.googleapis.com/token",
+              client_id=os.environ["GOOGLE_OAUTH_CLIENT_ID"],
+              client_secret=os.environ["GOOGLE_OAUTH_CLIENT_SECRET"],
+              scopes=["https://www.googleapis.com/auth/drive"],
+          )
+          creds.refresh(Request())
+          print("oauth token refresh ok; granted scopes:", creds.scopes)
           PY
 
       - name: Upload operational log
