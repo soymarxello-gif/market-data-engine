@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from market_data_engine.db import connect, init_db
-from market_data_engine.pipeline import assets_needing_history, purge_unadjusted_overlaps
+from market_data_engine.pipeline import purge_unadjusted_overlaps
 from market_data_engine.reference_instruments import seed_reference_assets
 
 
