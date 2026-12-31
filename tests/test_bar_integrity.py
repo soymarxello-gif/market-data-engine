@@ -18,6 +18,15 @@ def _bars(rows, *, adjusted=True):
     return frame
 
 
+def _seed_asset(db, ticker: str = "AAA") -> None:
+    with connect(db) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO assets(ticker, name, asset_type, exchange, currency, is_active) "
+            "VALUES (?, ?, 'stock', 'NASDAQ', 'USD', 1)",
+            (ticker, ticker),
+        )
+
+
 GOOD = {"ticker": "AAA", "date": "2026-12-29", "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5, "volume": 1000}
 BAD = {"ticker": "AAA", "date": "2026-12-30", "open": 10.0, "high": 5.0, "low": 9.0, "close": 10.5, "volume": 1000}
 
@@ -25,6 +34,7 @@ BAD = {"ticker": "AAA", "date": "2026-12-30", "open": 10.0, "high": 5.0, "low": 
 def test_quarantines_bad_bar_instead_of_rejecting_the_batch(tmp_path):
     db = tmp_path / "m.db"
     init_db(db)
+    _seed_asset(db)
     written = store_daily_bars(db, _bars([GOOD, BAD]), source="yahoo")
     assert written == 1
     with connect(db) as conn:
@@ -35,6 +45,7 @@ def test_quarantines_bad_bar_instead_of_rejecting_the_batch(tmp_path):
 def test_stooq_rows_never_coexist_with_adjusted_history(tmp_path):
     db = tmp_path / "m.db"
     init_db(db)
+    _seed_asset(db)
     store_daily_bars(db, _bars([GOOD], adjusted=False), source="stooq")
     store_daily_bars(db, _bars([GOOD]), source="yahoo")
     with connect(db) as conn:
@@ -46,6 +57,7 @@ def test_stooq_rows_never_coexist_with_adjusted_history(tmp_path):
 def test_unrecorded_dividend_is_detected(tmp_path):
     db = tmp_path / "m.db"
     init_db(db)
+    _seed_asset(db)
     bars = _bars([GOOD])
     bars.attrs["corporate_actions"] = [
         {"ticker": "AAA", "action_date": "2026-12-15", "action_type": "dividend", "value": 0.25, "source": "yahoo"}
