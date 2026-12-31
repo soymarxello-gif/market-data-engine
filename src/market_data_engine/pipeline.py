@@ -17,6 +17,8 @@ from .quality import DataQualityError, validate_bars
 from .sources import SourceError, fetch_daily_bars, fetch_tradingview_universe
 from .universe import filter_universe
 
+UNADJUSTED_BAR_SOURCES = ("stooq",)
+
 
 def _run_id() -> str:
     return uuid.uuid4().hex[:16]
@@ -164,6 +166,7 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
             """,
             records,
         )
+        _delete_unadjusted_overlaps(conn)
         latest_by_ticker = (
             df.assign(date=df["date"].astype(str).str[:10])
             .groupby("ticker", as_index=False)["date"]
@@ -686,3 +689,27 @@ def generate_sample(db_path: str | Path) -> dict[str, int]:
         "daily_bars": loaded_bars,
     }
 
+
+def _delete_unadjusted_overlaps(conn) -> int:
+    """Delete unadjusted fallback rows for any ticker that already has adjusted history."""
+    placeholders = ",".join("?" for _ in UNADJUSTED_BAR_SOURCES)
+    cursor = conn.execute(
+        f"""
+        DELETE FROM daily_bars
+        WHERE source IN ({placeholders})
+          AND EXISTS (
+              SELECT 1 FROM daily_bars AS preferred
+              WHERE preferred.ticker = daily_bars.ticker
+                AND preferred.source <> daily_bars.source
+                AND preferred.adjusted_close IS NOT NULL
+          )
+        """,
+        UNADJUSTED_BAR_SOURCES,
+    )
+    return cursor.rowcount
+
+
+def purge_unadjusted_overlaps(db_path: str | Path) -> int:
+    """H4: remove unadjusted fallback rows that coexist with adjusted history."""
+    with connect(db_path) as conn:
+        return _delete_unadjusted_overlaps(conn)
