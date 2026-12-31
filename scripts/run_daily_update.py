@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from market_data_engine.db import connect, init_db
+from market_data_engine.pipeline import purge_unadjusted_overlaps
 from market_data_engine.reference_instruments import seed_reference_assets
 
 
@@ -39,6 +40,25 @@ def reference_assets_needing_history(db: Path, minimum_rows: int = 300) -> list[
             GROUP BY r.symbol
             HAVING COUNT(DISTINCT b.date) < ?
             ORDER BY r.symbol
+            """,
+            (minimum_rows,),
+        ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def assets_needing_history(db: Path, minimum_rows: int = 300) -> list[str]:
+    if not has_table(db, "daily_bars"):
+        return []
+    with closing(sqlite3.connect(db)) as conn:
+        rows = conn.execute(
+            """
+            SELECT a.ticker
+            FROM assets a
+            LEFT JOIN daily_bars b ON b.ticker = a.ticker
+            WHERE a.is_active = 1
+            GROUP BY a.ticker
+            HAVING COUNT(DISTINCT b.date) < ?
+            ORDER BY a.ticker
             """,
             (minimum_rows,),
         ).fetchall()
@@ -108,6 +128,19 @@ def main() -> None:
         run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
         with connect(db) as conn:
             seed_reference_assets(conn)
+        purged = purge_unadjusted_overlaps(db)
+        if purged:
+            print(json.dumps({"purged_unadjusted_overlap_rows": purged}, indent=2))
+            missing_history = assets_needing_history(db)
+            if missing_history:
+                run(
+                    [
+                        py, *cli, "backfill-history", "--db", str(db),
+                        "--lookback-years", str(args.full_lookback_years),
+                        "--tickers", ",".join(missing_history),
+                        "--workers", str(args.workers), "--include-existing",
+                    ]
+                )
         missing_reference_history = reference_assets_needing_history(db)
         if missing_reference_history:
             run(

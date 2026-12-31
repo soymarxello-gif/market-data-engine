@@ -17,6 +17,8 @@ from .quality import DataQualityError, validate_bars
 from .sources import SourceError, fetch_daily_bars, fetch_tradingview_universe
 from .universe import filter_universe
 
+UNADJUSTED_BAR_SOURCES = ("stooq",)
+
 
 def _run_id() -> str:
     return uuid.uuid4().hex[:16]
@@ -89,11 +91,46 @@ def load_assets(db_path: str | Path, assets_csv: str | Path) -> int:
     return upsert_assets(db_path, df, source="csv")
 
 
+def _delete_unadjusted_overlaps(conn) -> int:
+    """Delete unadjusted fallback rows for any ticker that already has adjusted history."""
+    placeholders = ",".join("?" for _ in UNADJUSTED_BAR_SOURCES)
+    cursor = conn.execute(
+        f"""
+        DELETE FROM daily_bars
+        WHERE source IN ({placeholders})
+          AND EXISTS (
+              SELECT 1 FROM daily_bars AS preferred
+              WHERE preferred.ticker = daily_bars.ticker
+                AND preferred.source <> daily_bars.source
+                AND preferred.adjusted_close IS NOT NULL
+          )
+        """,
+        UNADJUSTED_BAR_SOURCES,
+    )
+    return cursor.rowcount
+
+
+def purge_unadjusted_overlaps(db_path: str | Path) -> int:
+    """H4: remove unadjusted fallback rows that coexist with adjusted history."""
+    with connect(db_path) as conn:
+        return _delete_unadjusted_overlaps(conn)
+
+
 def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv") -> int:
     df = bars.copy()
     issues = validate_bars(df)
     blocking_issues = [issue for issue in issues if issue.get("severity") == "error"]
     run_id = _run_id()
+
+    # H7: quarantine offending rows instead of rejecting the whole ticker batch.
+    quarantined = {
+        (str(issue.get("ticker") or ""), str(issue.get("date") or "")[:10])
+        for issue in blocking_issues
+        if issue.get("ticker") and issue.get("date")
+    }
+    global_errors = [
+        issue for issue in blocking_issues if not (issue.get("ticker") and issue.get("date"))
+    ]
 
     with connect(db_path) as conn:
         conn.execute(
@@ -115,18 +152,34 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
                     issue["message"],
                 ),
             )
-        if blocking_issues:
+        if global_errors:
             conn.execute(
                 """
                 UPDATE etl_runs
                 SET finished_at=CURRENT_TIMESTAMP, status='rejected_quality', rows_written=0, notes=?
                 WHERE run_id=?
                 """,
-                (f"blocking_quality_events={len(blocking_issues)}", run_id),
+                (f"blocking_quality_events={len(global_errors)}", run_id),
             )
 
-    if blocking_issues:
-        raise DataQualityError(blocking_issues)
+    if global_errors:
+        raise DataQualityError(global_errors)
+
+    if quarantined:
+        keys = list(zip(df["ticker"].astype(str), df["date"].astype(str).str[:10]))
+        keep = [key not in quarantined for key in keys]
+        df = df.loc[keep].reset_index(drop=True)
+        if df.empty:
+            with connect(db_path) as conn:
+                conn.execute(
+                    """
+                    UPDATE etl_runs
+                    SET finished_at=CURRENT_TIMESTAMP, status='rejected_quality', rows_written=0, notes=?
+                    WHERE run_id=?
+                    """,
+                    (f"quarantined_bars={len(quarantined)}", run_id),
+                )
+            raise DataQualityError(blocking_issues)
 
     records = []
     for row in df.itertuples(index=False):
@@ -164,6 +217,8 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
             """,
             records,
         )
+        # H4: unadjusted fallback rows must never coexist with adjusted history.
+        _delete_unadjusted_overlaps(conn)
         latest_by_ticker = (
             df.assign(date=df["date"].astype(str).str[:10])
             .groupby("ticker", as_index=False)["date"]
@@ -210,7 +265,7 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
             SET finished_at=CURRENT_TIMESTAMP, status='finished', rows_written=?, notes=?
             WHERE run_id=?
             """,
-            (len(records), f"quality_events={len(issues)}", run_id),
+            (len(records), f"quality_events={len(issues)}; quarantined={len(quarantined)}", run_id),
         )
     return len(records)
 
@@ -409,7 +464,7 @@ def backfill_history(
                     _mark_asset_data_status(db_path, ticker, "no_bars", None, None)
                     stats["tickers_failed"] += 1
                     continue
-                if lookback_days is not None and _contains_unrecorded_split(db_path, ticker, bars):
+                if lookback_days is not None and _contains_unrecorded_corporate_action(db_path, ticker, bars):
                     full_start = end - timedelta(days=round(lookback_years * 365.25) + 30)
                     (
                         effective_source,
@@ -426,7 +481,7 @@ def backfill_history(
                     if full_fallback_used and not fallback_used:
                         stats["fallback_used"] += 1
                     if full_error or bars.empty:
-                        message = full_error or "Full refresh after split returned no bars."
+                        message = full_error or "Full refresh after corporate action returned no bars."
                         _log_quality_event(
                             db_path,
                             run_id,
@@ -533,35 +588,42 @@ def _fetch_history_with_fallback(
         return fallback_source, pd.DataFrame(), True, str(fallback_exc)
 
 
-def _contains_unrecorded_split(
+def _contains_unrecorded_corporate_action(
     db_path: str | Path,
     ticker: str,
     bars: pd.DataFrame,
+    *,
+    action_types: tuple[str, ...] = ("split", "dividend"),
 ) -> bool:
-    splits = [
+    actions = [
         action
         for action in bars.attrs.get("corporate_actions", [])
-        if str(action.get("action_type", "")).lower() == "split"
+        if str(action.get("action_type", "")).lower() in action_types
     ]
-    if not splits:
+    if not actions:
         return False
     with connect(db_path) as conn:
-        for action in splits:
+        for action in actions:
             exists = conn.execute(
                 """
                 SELECT 1 FROM corporate_actions
-                WHERE ticker=? AND action_date=? AND action_type='split' AND source=?
+                WHERE ticker=? AND action_date=? AND action_type=? AND source=?
                 LIMIT 1
                 """,
                 (
                     ticker.upper(),
                     action.get("action_date"),
+                    str(action.get("action_type", "")).lower(),
                     action.get("source", "yahoo"),
                 ),
             ).fetchone()
             if not exists:
                 return True
     return False
+
+
+def _contains_unrecorded_split(db_path: str | Path, ticker: str, bars: pd.DataFrame) -> bool:
+    return _contains_unrecorded_corporate_action(db_path, ticker, bars, action_types=("split",))
 
 
 def _log_quality_event(
@@ -685,4 +747,3 @@ def generate_sample(db_path: str | Path) -> dict[str, int]:
         "assets": loaded_assets,
         "daily_bars": loaded_bars,
     }
-
