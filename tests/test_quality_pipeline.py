@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import sqlite3
 
+from datetime import datetime, timezone
+
 import pandas as pd
 import pytest
 
 from market_data_engine.db import init_db
-from market_data_engine.pipeline import _contains_unrecorded_split, store_daily_bars, upsert_assets
+from market_data_engine.pipeline import target_session_date
 from market_data_engine.quality import DataQualityError
 
 
@@ -132,3 +134,14 @@ def test_split_full_refresh_is_requested_only_once(tmp_path) -> None:
     assert _contains_unrecorded_split(db, "TEST", bars) is True
     store_daily_bars(db, bars, source="yahoo")
     assert _contains_unrecorded_split(db, "TEST", bars) is False
+
+
+def test_target_session_date_uses_last_completed_xnys_session():
+    from market_data_engine.pipeline import target_session_date
+
+    # 00:30 UTC del 31/12 = 19:30 ET del 30/12 -> sesión 2026-12-30
+    assert target_session_date(datetime(2026, 12, 31, 0, 30, tzinfo=timezone.utc)) == "2026-12-30"
+    # 16:10 ET del 31/12 (antes de close+20) -> 2026-12-30
+    assert target_session_date(datetime(2026, 12, 31, 21, 10, tzinfo=timezone.utc)) == "2026-12-30"
+    # 16:30 ET del 31/12 -> 2026-12-31
+    assert target_session_date(datetime(2026, 12, 31, 21, 30, tzinfo=timezone.utc)) == "2026-12-31"
