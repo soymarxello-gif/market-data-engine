@@ -8,7 +8,12 @@ import pandas as pd
 import pytest
 
 from market_data_engine.db import init_db
-from market_data_engine.pipeline import target_session_date
+from market_data_engine.pipeline import (
+    _contains_unrecorded_split,
+    store_daily_bars,
+    target_session_date,
+    upsert_assets,
+)
 from market_data_engine.quality import DataQualityError
 
 
