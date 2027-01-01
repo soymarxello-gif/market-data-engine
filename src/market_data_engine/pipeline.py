@@ -24,6 +24,24 @@ def _run_id() -> str:
     return uuid.uuid4().hex[:16]
 
 
+def target_session_date(now_utc: datetime | None = None) -> str:
+    """Latest XNYS session whose daily bar is final (close + 20 min grace)."""
+    from zoneinfo import ZoneInfo
+
+    import exchange_calendars as xcals
+
+    now = now_utc or datetime.now(UTC)
+    calendar = xcals.get_calendar("XNYS")
+    local_date = now.astimezone(ZoneInfo("America/New_York")).date()
+    stamp = pd.Timestamp(local_date)
+    if calendar.is_session(stamp):
+        close = calendar.session_close(stamp).to_pydatetime()
+        if now >= close + timedelta(minutes=20):
+            return local_date.isoformat()
+        return calendar.previous_session(stamp).date().isoformat()
+    return calendar.date_to_session(stamp, direction="previous").date().isoformat()
+
+
 def upsert_assets(
     db_path: str | Path,
     assets: pd.DataFrame,
@@ -69,7 +87,7 @@ def upsert_assets(
             [record + (source,) for record in records],
         )
         if "market_cap" in df.columns:
-            as_of_date = datetime.now(UTC).strftime("%Y-%m-%d")
+            as_of_date = target_session_date()
             fundamentals = [
                 (row.ticker, as_of_date, row.market_cap, source)
                 for row in df.itertuples(index=False)
