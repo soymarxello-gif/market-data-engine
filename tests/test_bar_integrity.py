@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from market_data_engine.db import connect, init_db
 from market_data_engine.pipeline import (
     _contains_unrecorded_corporate_action,
     purge_unadjusted_overlaps,
+    replace_daily_bars,
     store_daily_bars,
 )
+from market_data_engine.quality import DataQualityError
 
 
 def _bars(rows, *, adjusted=True):
@@ -54,6 +57,30 @@ def test_stooq_rows_never_coexist_with_adjusted_history(tmp_path):
     assert purge_unadjusted_overlaps(db) == 0
 
 
+def test_stooq_fallback_keeps_non_overlapping_history(tmp_path):
+    db = tmp_path / "m.db"
+    init_db(db)
+    _seed_asset(db)
+    stooq_rows = [
+        {**GOOD, "date": day} for day in ("2026-12-22", "2026-12-23", "2026-12-24", "2026-12-28", "2026-12-29")
+    ]
+    store_daily_bars(db, _bars(stooq_rows, adjusted=False), source="stooq")
+    store_daily_bars(db, _bars([GOOD]), source="yahoo")
+    with connect(db) as conn:
+        rows = conn.execute(
+            "SELECT date, source FROM daily_bars WHERE ticker='AAA' ORDER BY date"
+        ).fetchall()
+        last = conn.execute("SELECT last_bar_date FROM assets WHERE ticker='AAA'").fetchone()[0]
+    assert [tuple(row) for row in rows] == [
+        ("2026-12-22", "stooq"),
+        ("2026-12-23", "stooq"),
+        ("2026-12-24", "stooq"),
+        ("2026-12-28", "stooq"),
+        ("2026-12-29", "yahoo"),
+    ]
+    assert last == "2026-12-29"
+
+
 def test_unrecorded_dividend_is_detected(tmp_path):
     db = tmp_path / "m.db"
     init_db(db)
@@ -69,3 +96,29 @@ def test_unrecorded_dividend_is_detected(tmp_path):
             "VALUES ('AAA', '2026-12-15', 'dividend', 0.25, 'yahoo')"
         )
     assert _contains_unrecorded_corporate_action(db, "AAA", bars) is False
+
+
+def test_replace_daily_bars_rejects_invalid_batch_and_keeps_previous_series(tmp_path):
+    db = tmp_path / "m.db"
+    init_db(db)
+    _seed_asset(db)
+    store_daily_bars(db, _bars([GOOD]), source="yahoo")
+    bad = _bars([{**GOOD, "date": "2026-12-30", "high": 5.0, "low": 9.0}])
+    with pytest.raises(DataQualityError):
+        replace_daily_bars(db, bad, source="yahoo")
+    with connect(db) as conn:
+        rows = conn.execute("SELECT date, close FROM daily_bars ORDER BY date").fetchall()
+    assert [tuple(row) for row in rows] == [("2026-12-29", 10.5)]
+
+
+def test_replace_daily_bars_swaps_the_whole_series(tmp_path):
+    db = tmp_path / "m.db"
+    init_db(db)
+    _seed_asset(db)
+    store_daily_bars(db, _bars([GOOD]), source="yahoo")
+    new = _bars([{**GOOD, "open": 5.0, "high": 5.5, "low": 4.9, "close": 5.25, "adjusted_close": 5.25}])
+    written = replace_daily_bars(db, new, source="yahoo")
+    assert written == 1
+    with connect(db) as conn:
+        rows = conn.execute("SELECT date, close FROM daily_bars WHERE ticker='AAA'").fetchall()
+    assert [tuple(row) for row in rows] == [("2026-12-29", 5.25)]
