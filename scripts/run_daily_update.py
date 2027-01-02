@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from market_data_engine.db import connect, init_db
-from market_data_engine.pipeline import purge_unadjusted_overlaps
+from market_data_engine.pipeline import backfill_history, purge_unadjusted_overlaps
 from market_data_engine.reference_instruments import seed_reference_assets
 
 
@@ -86,6 +86,11 @@ def main() -> None:
         default=30,
         help="Rolling refresh window for existing databases. Keeps overlap for vendor corrections.",
     )
+    parser.add_argument(
+        "--repair-full-reload",
+        action="store_true",
+        help="One-off repair (N2/N3): validated 5y reload that replaces each active ticker's series.",
+    )
     args = parser.parse_args()
 
     db = Path(args.db)
@@ -128,19 +133,21 @@ def main() -> None:
         run([py, *cli, "fetch-universe", "--db", str(db), "--max-rows", "8000"])
         with connect(db) as conn:
             seed_reference_assets(conn)
+        if args.repair_full_reload:
+            # N2/N3 repair: validate first and swap the whole series per ticker.
+            stats = backfill_history(
+                db,
+                lookback_years=args.full_lookback_years,
+                workers=args.workers,
+                progress_every=50,
+                skip_existing=False,
+                replace_series=True,
+            )
+            print(json.dumps({"repair_full_reload": stats}, indent=2, sort_keys=True))
+        # N2: per-date overlap cleanup only; never removes history wholesale.
         purged = purge_unadjusted_overlaps(db)
         if purged:
             print(json.dumps({"purged_unadjusted_overlap_rows": purged}, indent=2))
-            missing_history = assets_needing_history(db)
-            if missing_history:
-                run(
-                    [
-                        py, *cli, "backfill-history", "--db", str(db),
-                        "--lookback-years", str(args.full_lookback_years),
-                        "--tickers", ",".join(missing_history),
-                        "--workers", str(args.workers), "--include-existing",
-                    ]
-                )
         missing_reference_history = reference_assets_needing_history(db)
         if missing_reference_history:
             run(
