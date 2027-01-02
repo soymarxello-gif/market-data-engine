@@ -13,6 +13,11 @@ on:
         type: boolean
         required: false
         default: false
+      repair_full_reload:
+        description: "Reparación única (N2/N3): recarga 5 años reemplazando la serie de cada ticker activo"
+        type: boolean
+        required: false
+        default: false
   schedule:
     # Hourly probes cover regular and early closes in both EST and EDT.
     # Retry probes cross UTC midnight; the unchanged manifest gate caps +45 through <360 minutes.
@@ -185,8 +190,11 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p logs
-          python scripts/run_daily_update.py --db data/us_market_5y.db --workers 6 2>&1 | tee logs/update.log
-
+          args="--db data/us_market_5y.db --workers 6"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.repair_full_reload }}" = "true" ]; then
+            args="$args --repair-full-reload"
+          fi
+          python scripts/run_daily_update.py $args 2>&1 | tee logs/update.log
       - name: Update read-only Webull derivatives context
         env:
           PYTHONPATH: src
