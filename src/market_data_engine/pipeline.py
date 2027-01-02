@@ -110,7 +110,11 @@ def load_assets(db_path: str | Path, assets_csv: str | Path) -> int:
 
 
 def _delete_unadjusted_overlaps(conn) -> int:
-    """H4: drop an unadjusted fallback bar only when that ticker+date has an adjusted bar."""
+    """H4: drop an unadjusted fallback bar only when that same ticker+date has an adjusted bar.
+
+    Never removes history wholesale: a Stooq bar survives unless an adjusted bar
+    exists for the exact same session.
+    """
     placeholders = ",".join("?" for _ in UNADJUSTED_BAR_SOURCES)
     cursor = conn.execute(
         f"""
@@ -130,9 +134,29 @@ def _delete_unadjusted_overlaps(conn) -> int:
 
 
 def purge_unadjusted_overlaps(db_path: str | Path) -> int:
-    """H4: remove unadjusted fallback rows that coexist with adjusted history."""
+    """H4: remove unadjusted fallback bars that duplicate an adjusted bar (same ticker+date)."""
     with connect(db_path) as conn:
         return _delete_unadjusted_overlaps(conn)
+
+
+def replace_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "yahoo") -> int:
+    """Full refresh: validate everything first, then replace the ticker's series.
+
+    N3: never mixes adjustment bases. If the batch carries any blocking quality issue
+    it raises DataQualityError and the previous series is kept untouched.
+    """
+    df = bars.copy()
+    blocking = [issue for issue in validate_bars(df) if issue.get("severity") == "error"]
+    if blocking:
+        raise DataQualityError(blocking)
+    tickers = sorted(set(df["ticker"].astype(str)))
+    placeholders = ",".join("?" for _ in tickers)
+    with connect(db_path) as conn:
+        conn.execute(
+            f"DELETE FROM daily_bars WHERE source=? AND ticker IN ({placeholders})",  # nosec B608
+            (source, *tickers),
+        )
+    return store_daily_bars(db_path, df, source=source)
 
 
 def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv") -> int:
@@ -236,23 +260,18 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
             """,
             records,
         )
-        # H4: unadjusted fallback rows must never coexist with adjusted history.
-        _delete_unadjusted_overlaps(conn)
-        latest_by_ticker = (
-            df.assign(date=df["date"].astype(str).str[:10])
-            .groupby("ticker", as_index=False)["date"]
-            .max()
-        )
+        # H4: unadjusted fallback bars never duplicate an adjusted bar of the same session.
         removed = _delete_unadjusted_overlaps(conn)
-        tickers = sorted({str(record[0]).upper() for record in records})
+        tickers = sorted({str(record[0]) for record in records})
         placeholders = ",".join("?" for _ in tickers)
         stored = {
-            str(row[0]).upper(): str(row[1])[:10]
+            str(row[0]): str(row[1])[:10]
             for row in conn.execute(
                 f"SELECT ticker, MAX(date) FROM daily_bars WHERE ticker IN ({placeholders}) GROUP BY ticker",  # nosec B608
                 tickers,
             )
         }
+        # N2: last_bar_date reflects what is actually stored, not what the batch claimed.
         conn.executemany(
             """
             UPDATE assets
@@ -260,7 +279,7 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
             WHERE ticker=?
             """,
             [
-                ("ok" if stored.get(ticker) else "no_bars", source, stored.get(ticker), ticker)
+                ("ok" if stored.get(ticker) else "no_bars", source, stored.get(ticker), ticker.upper())
                 for ticker in tickers
             ],
         )
@@ -288,15 +307,20 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
                 for action in actions
             ],
         )
+        written = len(records) - (removed if source in UNADJUSTED_BAR_SOURCES else 0)
         conn.execute(
             """
             UPDATE etl_runs
             SET finished_at=CURRENT_TIMESTAMP, status='finished', rows_written=?, notes=?
             WHERE run_id=?
             """,
-            (len(records), f"quality_events={len(issues)}; quarantined={len(quarantined)}", run_id),
+            (
+                written,
+                f"quality_events={len(issues)}; quarantined={len(quarantined)}; overlap_removed={removed}",
+                run_id,
+            ),
         )
-    return len(records)
+    return written
 
 
 def load_daily_bars(db_path: str | Path, bars_csv: str | Path, source: str = "csv") -> int:
@@ -457,6 +481,7 @@ def backfill_history(
         "rows_written": 0,
         "fallback_used": 0,
         "corporate_action_full_refreshes": 0,
+        "source_recovery_full_refreshes": 0,
     }
     with connect(db_path) as conn:
         conn.execute(
@@ -493,7 +518,18 @@ def backfill_history(
                     _mark_asset_data_status(db_path, ticker, "no_bars", None, None)
                     stats["tickers_failed"] += 1
                     continue
-                if lookback_days is not None and _contains_unrecorded_corporate_action(db_path, ticker, bars):
+
+                # N2: recovering the primary (adjusted) source after a fallback rebuilds 5y.
+                previous_source = _asset_historical_source(db_path, ticker)
+                recovered = (
+                    effective_source == source
+                    and previous_source in UNADJUSTED_BAR_SOURCES
+                    and not fallback_used
+                )
+                has_new_action = lookback_days is not None and _contains_unrecorded_corporate_action(
+                    db_path, ticker, bars
+                )
+                if recovered or has_new_action:
                     full_start = end - timedelta(days=round(lookback_years * 365.25) + 30)
                     (
                         effective_source,
@@ -523,9 +559,39 @@ def backfill_history(
                         _mark_asset_data_status(db_path, ticker, "fetch_failed", None, None)
                         stats["tickers_failed"] += 1
                         continue
-                    stats["corporate_action_full_refreshes"] += 1
+                    try:
+                        written = replace_daily_bars(db_path, bars, source=effective_source)
+                    except DataQualityError as exc:
+                        # N3: invalid full refresh -> keep the previous series, flag the ticker.
+                        _log_quality_event(
+                            db_path,
+                            run_id,
+                            ticker,
+                            None,
+                            "error",
+                            "corporate_action_refresh_failed",
+                            f"invalid_full_refresh_bars: {exc}",
+                        )
+                        _mark_asset_data_status(db_path, ticker, "fetch_failed", None, None)
+                        stats["tickers_failed"] += 1
+                        continue
+                    if recovered:
+                        stats["source_recovery_full_refreshes"] += 1
+                    else:
+                        stats["corporate_action_full_refreshes"] += 1
+                    last_bar = _asset_last_bar_date(db_path, ticker)
+                    _mark_asset_data_status(
+                        db_path, ticker, "ok" if last_bar else "no_bars", effective_source, last_bar
+                    )
+                    stats["rows_written"] += written
+                    stats["tickers_loaded"] += 1
+                    continue
+
                 written = store_daily_bars(db_path, bars, source=effective_source)
-                _mark_asset_data_status(db_path, ticker, "ok", effective_source, str(bars["date"].max())[:10])
+                last_bar = _asset_last_bar_date(db_path, ticker)
+                _mark_asset_data_status(
+                    db_path, ticker, "ok" if last_bar else "no_bars", effective_source, last_bar
+                )
                 stats["rows_written"] += written
                 stats["tickers_loaded"] += 1
             except Exception as exc:  # Defensive ETL logging for one-symbol failures.
@@ -615,6 +681,22 @@ def _fetch_history_with_fallback(
         return fallback_source, fallback_bars, True, None
     except (SourceError, ValueError) as fallback_exc:
         return fallback_source, pd.DataFrame(), True, str(fallback_exc)
+
+
+def _asset_historical_source(db_path: str | Path, ticker: str) -> str | None:
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT historical_source FROM assets WHERE ticker=?", (ticker.upper(),)
+        ).fetchone()
+    return row[0] if row else None
+
+
+def _asset_last_bar_date(db_path: str | Path, ticker: str) -> str | None:
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT last_bar_date FROM assets WHERE ticker=?", (ticker.upper(),)
+        ).fetchone()
+    return row[0] if row else None
 
 
 def _contains_unrecorded_corporate_action(
