@@ -243,15 +243,25 @@ def store_daily_bars(db_path: str | Path, bars: pd.DataFrame, source: str = "csv
             .groupby("ticker", as_index=False)["date"]
             .max()
         )
+        removed = _delete_unadjusted_overlaps(conn)
+        tickers = sorted({str(record[0]).upper() for record in records})
+        placeholders = ",".join("?" for _ in tickers)
+        stored = {
+            str(row[0]).upper(): str(row[1])[:10]
+            for row in conn.execute(
+                f"SELECT ticker, MAX(date) FROM daily_bars WHERE ticker IN ({placeholders}) GROUP BY ticker",  # nosec B608
+                tickers,
+            )
+        }
         conn.executemany(
             """
             UPDATE assets
-            SET data_status='ok', historical_source=?, last_bar_date=?, updated_at=CURRENT_TIMESTAMP
+            SET data_status=?, historical_source=?, last_bar_date=?, updated_at=CURRENT_TIMESTAMP
             WHERE ticker=?
             """,
             [
-                (source, str(row.date)[:10], str(row.ticker).upper())
-                for row in latest_by_ticker.itertuples(index=False)
+                ("ok" if stored.get(ticker) else "no_bars", source, stored.get(ticker), ticker)
+                for ticker in tickers
             ],
         )
         actions = bars.attrs.get("corporate_actions", [])
