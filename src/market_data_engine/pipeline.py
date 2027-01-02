@@ -110,7 +110,7 @@ def load_assets(db_path: str | Path, assets_csv: str | Path) -> int:
 
 
 def _delete_unadjusted_overlaps(conn) -> int:
-    """Delete unadjusted fallback rows for any ticker that already has adjusted history."""
+    """H4: drop an unadjusted fallback bar only when that ticker+date has an adjusted bar."""
     placeholders = ",".join("?" for _ in UNADJUSTED_BAR_SOURCES)
     cursor = conn.execute(
         f"""
@@ -119,6 +119,7 @@ def _delete_unadjusted_overlaps(conn) -> int:
           AND EXISTS (
               SELECT 1 FROM daily_bars AS preferred
               WHERE preferred.ticker = daily_bars.ticker
+                AND preferred.date = daily_bars.date
                 AND preferred.source <> daily_bars.source
                 AND preferred.adjusted_close IS NOT NULL
           )
