@@ -108,6 +108,8 @@ def main() -> int:
                         )))
                         time.sleep(args.rate_delay_seconds)
                 metric = aggregate_option_metrics(symbol, spot, selected, snapshots, as_of=today)
+                if environment != "PRODUCTION_DATA":
+                    metric["notes"] = f"{metric.get('notes') or ''};environment={environment}".strip(";")
                 upsert_option_metrics(conn, metric)
                 if metric["data_status"] == "ok":
                     report["successful_symbols"].append(symbol)
