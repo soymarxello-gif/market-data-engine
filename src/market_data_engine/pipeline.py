@@ -462,6 +462,7 @@ def backfill_history(
     workers: int = 4,
     progress_every: int = 0,
     skip_existing: bool = True,
+    replace_series: bool = False,
 ) -> dict[str, int]:
     init_db(db_path)
     end = date.fromisoformat(end_date) if end_date else datetime.now(UTC).date()
@@ -482,6 +483,7 @@ def backfill_history(
         "fallback_used": 0,
         "corporate_action_full_refreshes": 0,
         "source_recovery_full_refreshes": 0,
+        "series_replaced": 0,
     }
     with connect(db_path) as conn:
         conn.execute(
@@ -491,7 +493,8 @@ def backfill_history(
                 "backfill_history",
                 source,
                 len(selected),
-                f"start={start.isoformat()}, end={end.isoformat()}, fallback={fallback_source}",
+                f"start={start.isoformat()}, end={end.isoformat()}, fallback={fallback_source}, "
+                f"replace_series={replace_series}",
             ),
         )
 
@@ -529,7 +532,7 @@ def backfill_history(
                 has_new_action = lookback_days is not None and _contains_unrecorded_corporate_action(
                     db_path, ticker, bars
                 )
-                if recovered or has_new_action:
+                if not replace_series and (recovered or has_new_action):
                     full_start = end - timedelta(days=round(lookback_years * 365.25) + 30)
                     (
                         effective_source,
@@ -587,7 +590,26 @@ def backfill_history(
                     stats["tickers_loaded"] += 1
                     continue
 
-                written = store_daily_bars(db_path, bars, source=effective_source)
+                if replace_series:
+                    # One-off repair (N2/N3): validate first and swap the whole series.
+                    try:
+                        written = replace_daily_bars(db_path, bars, source=effective_source)
+                    except DataQualityError as exc:
+                        _log_quality_event(
+                            db_path,
+                            run_id,
+                            ticker,
+                            None,
+                            "error",
+                            "replace_series_rejected",
+                            f"invalid_bars: {exc}",
+                        )
+                        _mark_asset_data_status(db_path, ticker, "fetch_failed", None, None)
+                        stats["tickers_failed"] += 1
+                        continue
+                    stats["series_replaced"] += 1
+                else:
+                    written = store_daily_bars(db_path, bars, source=effective_source)
                 last_bar = _asset_last_bar_date(db_path, ticker)
                 _mark_asset_data_status(
                     db_path, ticker, "ok" if last_bar else "no_bars", effective_source, last_bar
